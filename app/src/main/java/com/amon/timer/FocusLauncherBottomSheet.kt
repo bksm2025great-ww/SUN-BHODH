@@ -1,6 +1,7 @@
 package com.amon.timer
 
-import androidx.compose.animation.*
+import android.graphics.Bitmap
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,12 +21,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.graphics.drawable.toBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,6 +45,7 @@ fun FocusLauncherBottomSheet(
     selectedSubject: String,
     onSubjectChange: (String) -> Unit,
     onStartFocus: (mode: FocusModeType, durationSeconds: Int, pomodoroConfig: PomodoroConfig?) -> Unit,
+    onOpenBlockTab: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -58,6 +64,27 @@ fun FocusLauncherBottomSheet(
     // Drum Scroll Time Picker Dialog State
     var showDrumTimeDialog by remember { mutableStateOf(false) }
     var isEditingPomodoroFocus by remember { mutableStateOf(false) }
+
+    // Blocked apps preview icons loaded in background
+    var blockedIconBitmaps by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var totalBlockedCount by remember { mutableIntStateOf(0) }
+    var isBlockerEnabled by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        val (bitmaps, count, enabled) = withContext(Dispatchers.IO) {
+            val blockedPkgs = BlockAppManager.getBlockedPackages(context)
+            val apps = BlockAppManager.getLaunchableApps(context)
+            val matchedIcons = apps
+                .filter { blockedPkgs.contains(it.packageName) }
+                .sortedBy { it.appName.lowercase() }
+                .take(3)
+                .mapNotNull { it.icon?.toBitmap(width = 72, height = 72) }
+            Triple(matchedIcons, blockedPkgs.size, BlockAppManager.isBlockingEnabled(context))
+        }
+        blockedIconBitmaps = bitmaps
+        totalBlockedCount = count
+        isBlockerEnabled = enabled
+    }
 
     val glassBorder = if (isDark) Color(0x2AFFFFFF) else Color(0xFFCBD5E1)
 
@@ -120,7 +147,7 @@ fun FocusLauncherBottomSheet(
                     .padding(3.dp)
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    FocusModeType.values().forEach { mode ->
+                    FocusModeType.entries.forEach { mode ->
                         val isSelected = currentMode == mode
                         Box(
                             contentAlignment = Alignment.Center,
@@ -413,6 +440,70 @@ fun FocusLauncherBottomSheet(
                 }
             }
 
+            // Blocked App Icons Preview Card
+            val extraCount = (totalBlockedCount - blockedIconBitmaps.size).coerceAtLeast(0)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (isDark) Color(0xFF1A1A22) else cardBg)
+                    .border(1.dp, goldColor.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                    .clickable {
+                        FocusSoundManager.triggerHaptic(context, false)
+                        onDismiss()
+                        onOpenBlockTab?.invoke()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    if (blockedIconBitmaps.isNotEmpty()) {
+                        blockedIconBitmaps.forEach { bmp ->
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = null,
+                                modifier = Modifier
+                                    .size(26.dp)
+                                    .clip(RoundedCornerShape(7.dp))
+                            )
+                        }
+                        if (extraCount > 0) {
+                            Text(
+                                text = "+$extraCount more",
+                                color = goldColor,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (totalBlockedCount > 0) "$totalBlockedCount apps" else "No apps selected",
+                            color = goldColor,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Text(
+                    text = when {
+                        !isBlockerEnabled -> "Blocker paused"
+                        totalBlockedCount > 0 -> "Blocked during\nfocus"
+                        else -> "Tap to choose"
+                    },
+                    color = textMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.End,
+                    lineHeight = 14.sp
+                )
+            }
+
             // Big Launch Action Button
             Button(
                 onClick = {
@@ -660,7 +751,6 @@ fun DrumScrollTimePickerDialog(
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun DrumWheelColumn(
     items: List<String>,
@@ -672,11 +762,25 @@ fun DrumWheelColumn(
     textMuted: Color,
     modifier: Modifier = Modifier
 ) {
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialIndex)
+    val safeInitial = initialIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = safeInitial)
     val snapBehavior = rememberSnapFlingBehavior(lazyListState = listState)
 
-    LaunchedEffect(listState.firstVisibleItemIndex) {
-        onItemSelected(listState.firstVisibleItemIndex.coerceIn(0, items.size - 1))
+    val centerIndex by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+            layoutInfo.visibleItemsInfo.minByOrNull { itemInfo ->
+                val itemCenter = itemInfo.offset + itemInfo.size / 2
+                kotlin.math.abs(itemCenter - viewportCenter)
+            }?.index ?: listState.firstVisibleItemIndex
+        }
+    }
+
+    LaunchedEffect(centerIndex) {
+        if (items.isNotEmpty()) {
+            onItemSelected(centerIndex.coerceIn(0, items.size - 1))
+        }
     }
 
     val selectedNumberColor = if (isDark) Color.White else Color.Black
@@ -693,7 +797,7 @@ fun DrumWheelColumn(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             items(items.size) { index ->
-                val isSelected = listState.firstVisibleItemIndex == index
+                val isSelected = centerIndex == index
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
