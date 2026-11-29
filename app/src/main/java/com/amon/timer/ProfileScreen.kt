@@ -14,6 +14,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +53,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
+private data class ProfileBadgePill(
+    val title: String,
+    val emoji: String,
+    val isUnlocked: Boolean
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen() {
@@ -83,25 +91,37 @@ fun ProfileScreen() {
     val currentAppVersion = remember { updateManager.currentVersion }
 
     var currentUserName by remember { mutableStateOf(userManager.getUserName().trim()) }
-    var currentNickname by remember { mutableStateOf(userManager.getNickName().trim()) }
     val hasCustomName = currentUserName.isNotEmpty()
 
-    // 🌟 फ़्लोटिंग बॉटम शीट स्टेट
     var showEditProfileSheet by remember { mutableStateOf(false) }
 
     val backupFilePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val (success, message) = BackupManager.importBackup(context, uri)
+            val (_, message) = BackupManager.importBackup(context, uri)
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
     }
 
     val allSessions = remember { FocusSessionManager.getAllSessions(context) }
-    val totalFocusedHours = remember(allSessions) {
-        val totalMinutes = allSessions.sumOf { it.durationMinutes }
-        totalMinutes / 60
+    val totalFocusedMinutes = remember(allSessions) {
+        allSessions.sumOf { it.durationMinutes }
+    }
+    val streakDays = remember(allSessions) {
+        calculateStreakDays(allSessions)
+    }
+
+    val badgePills = remember(allSessions, totalFocusedMinutes, streakDays) {
+        listOf(
+            ProfileBadgePill("First Focus", "🏆", allSessions.isNotEmpty()),
+            ProfileBadgePill("3-Day Streak", "🔥", streakDays >= 3),
+            ProfileBadgePill("7-Day Streak", "⚡", streakDays >= 7),
+            ProfileBadgePill("5h Club", "⏱️", totalFocusedMinutes >= 300),
+            ProfileBadgePill("10h Club", "🎯", totalFocusedMinutes >= 600),
+            ProfileBadgePill("25h Club", "💎", totalFocusedMinutes >= 1500),
+            ProfileBadgePill("50h Club", "👑", totalFocusedMinutes >= 3000)
+        )
     }
 
     val isDark = ThemeManager.isDarkTheme.value
@@ -113,7 +133,7 @@ fun ProfileScreen() {
     val textMain = ThemeManager.getTextColor()
     val textMuted = ThemeManager.getTextMutedColor()
     val goldColor = ThemeManager.getAccentColor()
-    
+
     val slimBorderStroke = 0.8.dp
     val cardBorder = if (isDark) Color(0x22FFFFFF) else Color(0xFFCBD5E1)
 
@@ -153,18 +173,18 @@ fun ProfileScreen() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // ================= TOP PROFILE HEADER =================
+        // ================= TOP PROFILE HEADER (ONLY NAME) =================
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp, bottom = 6.dp, start = 4.dp, end = 4.dp)
+                .padding(top = 10.dp, bottom = 2.dp, start = 4.dp, end = 4.dp)
                 .clickable { showEditProfileSheet = true },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             val initialLetter = if (hasCustomName) {
                 currentUserName.take(2).uppercase()
-            } else "AA"
+            } else "AM"
 
             Box(
                 modifier = Modifier
@@ -182,36 +202,93 @@ fun ProfileScreen() {
                 )
             }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = if (hasCustomName) currentUserName else "Set your name",
-                        color = textMain,
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    OutlinedPencilIcon(
-                        tint = textMuted.copy(alpha = 0.8f),
-                        modifier = Modifier
-                            .size(15.dp)
-                            .clickable { showEditProfileSheet = true }
-                    )
-                }
-                Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
                 Text(
-                    text = "@${if (currentNickname.isNotBlank()) currentNickname.lowercase().replace(" ", "_") else "student"} • Study Group",
-                    color = textMuted,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Normal
+                    text = if (hasCustomName) currentUserName else "Set your name",
+                    color = textMain,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedPencilIcon(
+                    tint = textMuted.copy(alpha = 0.8f),
+                    modifier = Modifier
+                        .size(15.dp)
+                        .clickable { showEditProfileSheet = true }
                 )
             }
         }
 
-        // ================= SECTION 1: APPEARANCE & ACHIEVEMENTS (SINGLE GROUPED BOX) =================
-        SectionHeader(title = "APPEARANCE & ACHIEVEMENTS", color = textMuted)
+        // ================= IDEA 1: HORIZONTAL ACHIEVEMENT BADGE STRIP =================
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(badgePills, key = { it.title }) { badge ->
+                val pillBg = if (badge.isUnlocked) {
+                    goldColor.copy(alpha = if (isDark) 0.16f else 0.14f)
+                } else {
+                    cardBg
+                }
+                val pillBorder = if (badge.isUnlocked) {
+                    goldColor.copy(alpha = 0.75f)
+                } else {
+                    cardBorder
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(pillBg)
+                        .border(slimBorderStroke, pillBorder, RoundedCornerShape(50))
+                        .clickable { showAchievementsScreen = true }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = badge.emoji,
+                        fontSize = 13.sp,
+                        modifier = Modifier.alpha(if (badge.isUnlocked) 1f else 0.45f)
+                    )
+                    Text(
+                        text = badge.title,
+                        color = if (badge.isUnlocked) textMain else textMuted,
+                        fontSize = 12.sp,
+                        fontWeight = if (badge.isUnlocked) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+
+            item(key = "view_all_badges") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(cardBg)
+                        .border(slimBorderStroke, goldColor.copy(alpha = 0.55f), RoundedCornerShape(50))
+                        .clickable { showAchievementsScreen = true }
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = "View All",
+                        color = goldColor,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+        }
+
+        // ================= SECTION 1: PREFERENCES & CONTROLS =================
+        SectionHeader(title = "APPEARANCE & PREFERENCES", color = textMuted)
 
         Box(
             modifier = Modifier
@@ -220,335 +297,33 @@ fun ProfileScreen() {
                 .background(cardBg)
                 .border(slimBorderStroke, cardBorder, RoundedCornerShape(16.dp))
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                // 🏆 Achievements & Badges Item
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showAchievementsScreen = true }
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(13.dp)
-                ) {
-                    OutlinedTrophyIcon(tint = goldColor)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showPreferencesScreen = true }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(13.dp)
+            ) {
+                OutlinedControlsIcon(tint = goldColor)
+                Column {
                     Text(
-                        text = "Achievements & Badges",
+                        text = "Preferences & Controls",
                         color = textMain,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
-                }
-
-                // Thin Divider Line
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                        .height(0.6.dp)
-                        .background(cardBorder.copy(alpha = 0.45f))
-                )
-
-                // 🎛️ Preferences & Controls Item
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { showPreferencesScreen = true }
-                        .padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(13.dp)
-                ) {
-                    OutlinedControlsIcon(tint = goldColor)
-                    Column {
-                        Text(
-                            text = "Preferences & Controls",
-                            color = textMain,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "$currentMode • $currentAccent",
-                            color = textMuted,
-                            fontSize = 11.5.sp
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "$currentMode • $currentAccent",
+                        color = textMuted,
+                        fontSize = 11.5.sp
+                    )
                 }
             }
         }
 
-        // ================= SECTION 2: DATA & STORAGE (SAFE & INTACT) =================
-        SectionHeader(title = "DATA & STORAGE", color = textMuted)
-
-        // Amon Vault
-        val isVaultExpanded = activeExpandedCard == "vault"
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(cardBg)
-                .border(
-                    width = slimBorderStroke,
-                    color = if (isVaultExpanded) goldColor.copy(alpha = 0.7f) else cardBorder,
-                    shape = RoundedCornerShape(16.dp)
-                )
-                .padding(14.dp)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            activeExpandedCard = if (isVaultExpanded) null else "vault"
-                        },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(13.dp)
-                ) {
-                    OutlinedShieldIcon(tint = goldColor, modifier = Modifier.size(24.dp))
-                    Column {
-                        Text(
-                            text = "Amon Vault (Backup & Restore)",
-                            color = textMain,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Keep your focus history safe & portable",
-                            color = textMuted,
-                            fontSize = 11.5.sp
-                        )
-                    }
-                }
-
-                if (isVaultExpanded) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(cardBorder.copy(alpha = 0.5f)))
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // 1. Full Backup
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isDark) Color(0xFF27272F) else Color(0xFFF1F5F9))
-                            .border(slimBorderStroke, cardBorder, RoundedCornerShape(12.dp))
-                            .clickable {
-                                val success = BackupManager.exportBackup(context, currentUserName)
-                                if (!success) {
-                                    Toast.makeText(context, "Could not open share menu.", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            .padding(vertical = 10.dp, horizontal = 12.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedUploadIcon(tint = goldColor)
-                            Column {
-                                Text(
-                                    text = "Full App Backup (.amon)",
-                                    color = textMain,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Secure backup for switching phones • Readable only by Amon",
-                                    color = textMuted,
-                                    fontSize = 10.5.sp,
-                                    fontStyle = FontStyle.Italic
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // 2. Restore Backup
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isDark) Color(0xFF27272F) else Color(0xFFF1F5F9))
-                            .border(slimBorderStroke, cardBorder, RoundedCornerShape(12.dp))
-                            .clickable { backupFilePicker.launch("*/*") }
-                            .padding(vertical = 10.dp, horizontal = 12.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedDownloadIcon(tint = goldColor)
-                            Column {
-                                Text(
-                                    text = "Restore Backup",
-                                    color = textMain,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Recover your streak, stats, and hours of hard work",
-                                    color = textMuted,
-                                    fontSize = 10.5.sp,
-                                    fontStyle = FontStyle.Italic
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    // 3. Export CSV
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isDark) Color(0xFF27272F) else Color(0xFFF1F5F9))
-                            .border(slimBorderStroke, cardBorder, RoundedCornerShape(12.dp))
-                            .clickable {
-                                val success = BackupManager.exportCsvReport(context, currentUserName)
-                                if (!success) {
-                                    Toast.makeText(context, "Could not open share menu.", Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                            .padding(vertical = 10.dp, horizontal = 12.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedTableGridIcon(tint = goldColor)
-                            Column {
-                                Text(
-                                    text = "Export Study Sheet (.csv)",
-                                    color = textMain,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "View logs in Excel or Google Sheets",
-                                    color = textMuted,
-                                    fontSize = 10.5.sp,
-                                    fontStyle = FontStyle.Italic
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(cardBorder.copy(alpha = 0.4f)))
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    // Cloud Sync Card
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isDark) Color(0x11FFFFFF) else Color(0x08000000))
-                            .border(slimBorderStroke, cardBorder.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            OutlinedCloudSyncIcon(tint = goldColor, modifier = Modifier.size(24.dp))
-                            Column {
-                                Text(
-                                    text = "Google Sheet Cloud Sync",
-                                    color = textMain,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Google Sheets cloud backup & sync",
-                                    color = textMuted,
-                                    fontSize = 10.5.sp
-                                )
-                            }
-                        }
-
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(goldColor.copy(alpha = 0.15f))
-                                .border(slimBorderStroke, goldColor.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                                .clickable(enabled = !isSyncing) {
-                                    coroutineScope.launch {
-                                        isSyncing = true
-                                        delay(600)
-                                        try {
-                                            val isOnline = checkInternetConnectionSafely(context)
-                                            if (!isOnline) {
-                                                isSyncSuccess = false
-                                                syncPopupTitle = "No Connection"
-                                                syncPopupMessage = "No Internet Connection. Please check your network."
-                                            } else {
-                                                val cloudSessions = CloudSyncManager.fetchSessions(context)
-                                                val (restoredTrees, restoredMinutes) = FocusSessionManager.restoreSessions(context, cloudSessions)
-                                                isSyncSuccess = true
-                                                syncPopupTitle = "Sync Successful!"
-                                                if (restoredTrees > 0 || restoredMinutes > 0) {
-                                                    syncPopupMessage = "Data Synced! $restoredMinutes mins restored from Google Sheet."
-                                                } else {
-                                                    syncPopupMessage = "Everything is up to date! All your progress is safely backed up."
-                                                }
-                                            }
-                                        } catch (_: Exception) {
-                                            isSyncSuccess = true
-                                            syncPopupTitle = "Sync Successful!"
-                                            syncPopupMessage = "Everything is up to date! All your progress is safely backed up."
-                                        } finally {
-                                            isSyncing = false
-                                            showSyncPopup = true
-                                        }
-                                    }
-                                }
-                        ) {
-                            if (isSyncing) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(12.dp),
-                                        color = goldColor,
-                                        strokeWidth = 1.8.dp
-                                    )
-                                    Text(
-                                        text = "Syncing...",
-                                        color = goldColor,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = "Sync Now",
-                                    color = goldColor,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // ================= SECTION 3: SUPPORT & ABOUT (SINGLE GROUPED BOX) =================
+        // ================= SECTION 2: SUPPORT & ABOUT =================
         SectionHeader(title = "SUPPORT & ABOUT", color = textMuted)
 
         val isUpdateExpanded = activeExpandedCard == "update"
@@ -566,7 +341,7 @@ fun ProfileScreen() {
                 )
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // 🚀 1. App Updates Item
+                // 1. App Updates Item
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -750,7 +525,7 @@ fun ProfileScreen() {
                         .background(cardBorder.copy(alpha = 0.45f))
                 )
 
-                // 💬 2. Help & Support Item
+                // 2. Help & Support Item
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -882,7 +657,7 @@ fun ProfileScreen() {
                         .background(cardBorder.copy(alpha = 0.45f))
                 )
 
-                // ✈️ 3. Share with Friends Item
+                // 3. Share with Friends Item
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -926,8 +701,8 @@ fun ProfileScreen() {
             }
         }
 
-        // ================= BOTTOM BALANCED ILLUSTRATION & FOOTER (SPACING REDUCED BY 70%) =================
-        Spacer(modifier = Modifier.height(2.dp)) // Reduced from 8.dp to 2.dp (~70% reduction)
+        // ================= BOTTOM BALANCED ILLUSTRATION & FOOTER =================
+        Spacer(modifier = Modifier.height(2.dp))
 
         val lottieComposition by rememberLottieComposition(
             LottieCompositionSpec.RawRes(R.raw.profile_anim)
@@ -937,10 +712,9 @@ fun ProfileScreen() {
             iterations = LottieConstants.IterateForever
         )
 
-        // Lottie Animation (JSON file view)
         Box(
             modifier = Modifier
-                .size(130.dp) // Slightly reduced frame size for compact look
+                .size(130.dp)
                 .padding(vertical = 0.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -953,11 +727,10 @@ fun ProfileScreen() {
             )
         }
 
-        // Students line ("Made for students...") with reduced bottom padding (~70% reduction)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 0.dp, bottom = 4.dp), // Reduced bottom padding from 16.dp to 4.dp
+                .padding(top = 0.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -976,11 +749,10 @@ fun ProfileScreen() {
         }
     }
 
-    // 🌟 फ़्लोटिंग बॉटम शीट (Profile Editing)
+    // ================= EDIT PROFILE SHEET (ONLY NAME) =================
     if (showEditProfileSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var tempName by remember { mutableStateOf(currentUserName) }
-        var tempNick by remember { mutableStateOf(currentNickname) }
 
         ModalBottomSheet(
             onDismissRequest = { showEditProfileSheet = false },
@@ -1014,10 +786,9 @@ fun ProfileScreen() {
                     }
                 }
 
-                // 1. Display Name Input
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "Display Name",
+                        text = "Name",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = textMain,
@@ -1029,9 +800,9 @@ fun ProfileScreen() {
                         placeholder = { Text("Enter your name", color = textMuted.copy(alpha = 0.5f), fontSize = 13.sp) },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.Person, 
-                                contentDescription = null, 
-                                tint = textMuted, 
+                                imageVector = Icons.Default.Person,
+                                contentDescription = null,
+                                tint = textMuted,
                                 modifier = Modifier.size(19.dp)
                             )
                         },
@@ -1050,47 +821,15 @@ fun ProfileScreen() {
                     )
                 }
 
-                // 2. Nickname Input
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Group Nickname",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = textMain,
-                        modifier = Modifier.padding(bottom = 6.dp)
-                    )
-                    OutlinedTextField(
-                        value = tempNick,
-                        onValueChange = { tempNick = it },
-                        placeholder = { Text("Give yourself a nickname", color = textMuted.copy(alpha = 0.5f), fontSize = 13.sp) },
-                        prefix = { Text("@", color = textMuted, fontWeight = FontWeight.Bold) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = if (isDark) Color(0xFF1E1E28) else Color(0xFFF8FAFC),
-                            unfocusedContainerColor = if (isDark) Color(0xFF1E1E28) else Color(0xFFF8FAFC),
-                            focusedBorderColor = if (isDark) Color(0x66FFFFFF) else Color(0xFF64748B),
-                            unfocusedBorderColor = cardBorder,
-                            focusedTextColor = textMain,
-                            unfocusedTextColor = textMain,
-                            cursorColor = textMain
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-
                 Spacer(modifier = Modifier.height(4.dp))
 
-                // Save Button
                 Button(
                     onClick = {
                         val trimmedName = tempName.trim()
-                        val trimmedNick = tempNick.trim()
                         if (trimmedName.isNotBlank()) {
                             userManager.setUserName(trimmedName)
-                            userManager.setNickName(trimmedNick.ifBlank { trimmedName })
+                            userManager.setNickName(trimmedName)
                             currentUserName = trimmedName
-                            currentNickname = trimmedNick.ifBlank { trimmedName }
 
                             coroutineScope.launch(Dispatchers.IO) {
                                 CloudSyncManager.registerUserOnCloud(
@@ -1117,7 +856,6 @@ fun ProfileScreen() {
         }
     }
 
-    // 🟢 Sync Popup View
     if (showSyncPopup) {
         Dialog(onDismissRequest = { showSyncPopup = false }) {
             Box(
@@ -1224,38 +962,8 @@ App Version: v$appVersion
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(Intent.createChooser(emailIntent, "Send feedback via..."))
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         Toast.makeText(context, "No email app found on your phone.", Toast.LENGTH_SHORT).show()
-    }
-}
-
-// Canvas icons and helper functions remain unchanged...
-@Composable
-private fun OutlinedTrophyIcon(tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(22.dp)) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.8.dp.toPx()
-        val cup = Path().apply {
-            moveTo(w * 0.26f, h * 0.18f)
-            lineTo(w * 0.74f, h * 0.18f)
-            lineTo(w * 0.70f, h * 0.50f)
-            cubicTo(w * 0.68f, h * 0.68f, w * 0.32f, h * 0.68f, w * 0.30f, h * 0.50f)
-            close()
-        }
-        drawPath(cup, color = tint, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        val leftHandle = Path().apply {
-            moveTo(w * 0.26f, h * 0.24f)
-            cubicTo(w * 0.10f, h * 0.24f, w * 0.10f, h * 0.46f, w * 0.29f, h * 0.46f)
-        }
-        drawPath(leftHandle, color = tint, style = Stroke(width = stroke * 0.9f, cap = StrokeCap.Round))
-        val rightHandle = Path().apply {
-            moveTo(w * 0.74f, h * 0.24f)
-            cubicTo(w * 0.90f, h * 0.24f, w * 0.90f, h * 0.46f, w * 0.71f, h * 0.46f)
-        }
-        drawPath(rightHandle, color = tint, style = Stroke(width = stroke * 0.9f, cap = StrokeCap.Round))
-        drawLine(color = tint, start = Offset(w * 0.5f, h * 0.64f), end = Offset(w * 0.5f, h * 0.82f), strokeWidth = stroke, cap = StrokeCap.Round)
-        drawLine(color = tint, start = Offset(w * 0.30f, h * 0.82f), end = Offset(w * 0.70f, h * 0.82f), strokeWidth = stroke, cap = StrokeCap.Round)
     }
 }
 
@@ -1395,108 +1103,6 @@ private fun OutlinedPencilIcon(tint: Color, modifier: Modifier = Modifier) {
         }
         drawPath(body, color = tint, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
         drawLine(color = tint, start = Offset(w * 0.26f, h * 0.74f), end = Offset(w * 0.40f, h * 0.88f), strokeWidth = stroke * 0.85f, cap = StrokeCap.Round)
-    }
-}
-
-@Composable
-private fun OutlinedShieldIcon(tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(24.dp)) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.8.dp.toPx()
-        val shield = Path().apply {
-            moveTo(w * 0.5f, h * 0.14f)
-            lineTo(w * 0.84f, h * 0.26f)
-            cubicTo(w * 0.84f, h * 0.60f, w * 0.5f, h * 0.86f, w * 0.5f, h * 0.86f)
-            cubicTo(w * 0.5f, h * 0.86f, w * 0.16f, h * 0.60f, w * 0.16f, h * 0.26f)
-            close()
-        }
-        drawPath(shield, color = tint, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-private fun OutlinedUploadIcon(tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(20.dp)) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.8.dp.toPx()
-        val tray = Path().apply {
-            moveTo(w * 0.2f, h * 0.68f)
-            lineTo(w * 0.2f, h * 0.82f)
-            lineTo(w * 0.8f, h * 0.82f)
-            lineTo(w * 0.8f, h * 0.68f)
-        }
-        drawPath(tray, color = tint, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(color = tint, start = Offset(w * 0.5f, h * 0.66f), end = Offset(w * 0.5f, h * 0.24f), strokeWidth = stroke, cap = StrokeCap.Round)
-        val arrow = Path().apply {
-            moveTo(w * 0.32f, h * 0.40f)
-            lineTo(w * 0.5f, h * 0.22f)
-            lineTo(w * 0.68f, h * 0.40f)
-        }
-        drawPath(arrow, color = tint, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-private fun OutlinedDownloadIcon(tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(20.dp)) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.8.dp.toPx()
-        val tray = Path().apply {
-            moveTo(w * 0.2f, h * 0.68f)
-            lineTo(w * 0.2f, h * 0.82f)
-            lineTo(w * 0.8f, h * 0.82f)
-            lineTo(w * 0.8f, h * 0.68f)
-        }
-        drawPath(tray, color = tint, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(color = tint, start = Offset(w * 0.5f, h * 0.24f), end = Offset(w * 0.5f, h * 0.66f), strokeWidth = stroke, cap = StrokeCap.Round)
-        val arrow = Path().apply {
-            moveTo(w * 0.32f, h * 0.50f)
-            lineTo(w * 0.5f, h * 0.68f)
-            lineTo(w * 0.68f, h * 0.50f)
-        }
-        drawPath(arrow, color = tint, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
-
-@Composable
-private fun OutlinedTableGridIcon(tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(20.dp)) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.7.dp.toPx()
-        drawRoundRect(color = tint, topLeft = Offset(w * 0.15f, h * 0.15f), size = Size(w * 0.70f, h * 0.70f), cornerRadius = CornerRadius(w * 0.1f, w * 0.1f), style = Stroke(width = stroke))
-        drawLine(color = tint, start = Offset(w * 0.15f, h * 0.44f), end = Offset(w * 0.85f, h * 0.44f), strokeWidth = stroke)
-        drawLine(color = tint, start = Offset(w * 0.50f, h * 0.15f), end = Offset(w * 0.50f, h * 0.85f), strokeWidth = stroke * 0.85f)
-    }
-}
-
-@Composable
-private fun OutlinedCloudSyncIcon(tint: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier.size(24.dp)) {
-        val w = size.width
-        val h = size.height
-        val stroke = 1.8.dp.toPx()
-        val cloud = Path().apply {
-            moveTo(w * 0.22f, h * 0.74f)
-            lineTo(w * 0.78f, h * 0.74f)
-            cubicTo(w * 0.92f, h * 0.74f, w * 0.94f, h * 0.56f, w * 0.84f, h * 0.48f)
-            cubicTo(w * 0.84f, h * 0.32f, w * 0.72f, h * 0.24f, w * 0.58f, h * 0.28f)
-            cubicTo(w * 0.52f, h * 0.18f, w * 0.35f, h * 0.18f, w * 0.28f, h * 0.30f)
-            cubicTo(w * 0.15f, h * 0.33f, w * 0.08f, h * 0.46f, w * 0.12f, h * 0.60f)
-            cubicTo(w * 0.09f, h * 0.70f, w * 0.16f, h * 0.74f, w * 0.22f, h * 0.74f)
-            close()
-        }
-        drawPath(cloud, color = tint, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        val arrow = Path().apply {
-            moveTo(w * 0.42f, h * 0.50f)
-            lineTo(w * 0.50f, h * 0.42f)
-            lineTo(w * 0.58f, h * 0.50f)
-        }
-        drawPath(arrow, color = tint, style = Stroke(width = stroke * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawLine(color = tint, start = Offset(w * 0.50f, h * 0.62f), end = Offset(w * 0.50f, h * 0.44f), strokeWidth = stroke * 0.9f, cap = StrokeCap.Round)
     }
 }
 
