@@ -535,7 +535,7 @@ fun MainScreen() {
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .statusBarsPadding()
-                    .padding(top = 10.dp, end = 16.dp)
+                    .padding(top = 20.dp, end = 16.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -2456,7 +2456,7 @@ fun HomeTimerTab(
                             .fillMaxSize()
                             .statusBarsPadding()
                             .padding(horizontal = 20.dp)
-                            .padding(top = 10.dp, bottom = 44.dp),
+                            .padding(top = 14.dp, bottom = 44.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         AnimatedVisibility(
@@ -2687,7 +2687,7 @@ fun HomeTimerTab(
                             .fillMaxSize()
                             .statusBarsPadding()
                             .padding(horizontal = 20.dp)
-                            .padding(top = 10.dp, bottom = 44.dp),
+                            .padding(top = 14.dp, bottom = 44.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         AnimatedVisibility(
@@ -2718,7 +2718,7 @@ fun HomeTimerTab(
                                 exit = fadeOut(tween(200)),
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
-                                    .padding(top = 36.dp)
+                                    .padding(top = 50.dp)
                             ) {
                                 PomodoroSessionTracker(
                                     totalSessions = pomodoroConfig.totalRounds,
