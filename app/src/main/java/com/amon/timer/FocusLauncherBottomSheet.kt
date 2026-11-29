@@ -1,6 +1,7 @@
 package com.amon.timer
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -751,6 +752,7 @@ fun DrumScrollTimePickerDialog(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DrumWheelColumn(
     items: List<String>,
