@@ -489,7 +489,6 @@ fun MainScreen() {
             onInitialTotalSecondsChange = { initialTotalSeconds = it },
             areControlsVisible = areControlsVisible || isPaused,
             onNavigateToStats = { showStreakBottomSheet = true },
-            onOpenBlockTab = { currentNavIndex = 2 },
             onStartStopwatch = {
                 FocusSoundManager.playCompletionSound(context)
                 context.startService(Intent(context, TimerService::class.java).apply {
@@ -644,7 +643,6 @@ fun MainScreen() {
                         onInitialTotalSecondsChange = { initialTotalSeconds = it },
                         areControlsVisible = true,
                         onNavigateToStats = { showStreakBottomSheet = true },
-                        onOpenBlockTab = { currentNavIndex = 2 },
                         onStartStopwatch = {
                             FocusSoundManager.playCompletionSound(context)
                             context.startService(Intent(context, TimerService::class.java).apply {
@@ -2845,7 +2843,7 @@ fun HomeTimerTab(
                 availableSubjects = userSubjects,
                 selectedSubject = selectedSubjectName,
                 onSubjectChange = { onSelectedSubjectChange(it) },
-                onOpenBlockTab = { currentNavIndex = 2 },
+                onOpenBlockTab = {},
                 onStartFocus = { chosenMode, durationSeconds, pConfig ->
                     FocusSoundManager.playCompletionSound(context)
                     onActiveModeChange(chosenMode)
