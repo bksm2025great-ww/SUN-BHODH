@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
@@ -31,7 +32,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -73,7 +73,7 @@ private fun resolveEffectiveSessionSeconds(
 
 /**
  * AMON CENTRAL WATCH CONTAINER
- * सभी 6 घड़ियों को एक ही मॉड्यूलर हब में कंट्रोल करता है
+ * सभी 6 घड़ियों को एक सर्कुलर सीक्वेंस में कंट्रोल करता है
  */
 @Composable
 fun TimerWatchesContainer(
@@ -101,7 +101,8 @@ fun TimerWatchesContainer(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    val maxStyleIndex = 5
+    val styleCount = 6
+    val maxStyleIndex = styleCount - 1
 
     val watchPrefs = remember {
         context.getSharedPreferences("amon_watch_prefs", Context.MODE_PRIVATE)
@@ -116,24 +117,28 @@ fun TimerWatchesContainer(
         mutableIntStateOf(saved)
     }
 
+    var lastDirection by remember { mutableIntStateOf(1) }
+
     val onPrevStyle = {
-        selectedWatchStyle = if (selectedWatchStyle > 0) selectedWatchStyle - 1 else maxStyleIndex
+        lastDirection = -1
+        selectedWatchStyle = (selectedWatchStyle - 1 + styleCount) % styleCount
         try {
             watchPrefs.edit().putInt("selected_watch_style", selectedWatchStyle).apply()
         } catch (_: Exception) {}
     }
 
     val onNextStyle = {
-        selectedWatchStyle = if (selectedWatchStyle < maxStyleIndex) selectedWatchStyle + 1 else 0
+        lastDirection = 1
+        selectedWatchStyle = (selectedWatchStyle + 1) % styleCount
         try {
             watchPrefs.edit().putInt("selected_watch_style", selectedWatchStyle).apply()
         } catch (_: Exception) {}
     }
 
     val targetArrowY = if (isLandscape) {
-        if (selectedWatchStyle == 2) 72.dp else 95.dp
+        if (selectedWatchStyle == 1) 72.dp else 95.dp
     } else {
-        if (selectedWatchStyle == 2) 105.dp else 111.dp
+        if (selectedWatchStyle == 1) 105.dp else 111.dp
     }
 
     val animatedArrowY by animateDpAsState(
@@ -172,7 +177,7 @@ fun TimerWatchesContainer(
             AnimatedContent(
                 targetState = selectedWatchStyle,
                 transitionSpec = {
-                    if (targetState > initialState) {
+                    if (lastDirection >= 0) {
                         slideInHorizontally { width -> width } + fadeIn() togetherWith
                                 slideOutHorizontally { width -> -width } + fadeOut()
                     } else {
@@ -196,21 +201,7 @@ fun TimerWatchesContainer(
                         hours = hours
                     )
 
-                    1 -> DynamicSessionAnalogWatch(
-                        dialMinutes = dialMinutes,
-                        totalSeconds = totalSeconds,
-                        initialTotalSeconds = initialTotalSeconds,
-                        isRunning = isRunning,
-                        onCustomModeToggle = onCustomModeToggle,
-                        goldColor = goldColor,
-                        textMain = textMain,
-                        textMuted = textMuted,
-                        isDark = isDark,
-                        timeFormatted = timeFormatted,
-                        hours = hours
-                    )
-
-                    2 -> RetroFlipClockWatch(
+                    1 -> RetroFlipClockWatch(
                         totalSeconds = totalSeconds,
                         isRunning = isRunning,
                         onCustomModeToggle = onCustomModeToggle,
@@ -219,7 +210,7 @@ fun TimerWatchesContainer(
                         isDark = isDark
                     )
 
-                    3 -> CarbonMatrixDigitalWatch(
+                    2 -> CarbonMatrixDigitalWatch(
                         dialMinutes = dialMinutes,
                         totalSeconds = totalSeconds,
                         initialTotalSeconds = initialTotalSeconds,
@@ -233,7 +224,7 @@ fun TimerWatchesContainer(
                         hours = hours
                     )
 
-                    4 -> SandHourglassTimerWatch(
+                    3 -> SandHourglassTimerWatch(
                         dialMinutes = dialMinutes,
                         totalSeconds = totalSeconds,
                         initialTotalSeconds = initialTotalSeconds,
@@ -246,7 +237,7 @@ fun TimerWatchesContainer(
                         hours = hours
                     )
 
-                    else -> WaterWaveTimerWatch(
+                    4 -> WaterWaveTimerWatch(
                         dialMinutes = dialMinutes,
                         totalSeconds = totalSeconds,
                         initialTotalSeconds = initialTotalSeconds,
@@ -258,6 +249,41 @@ fun TimerWatchesContainer(
                         timeFormatted = timeFormatted,
                         hours = hours
                     )
+
+                    else -> {
+                        val effectiveTotalSeconds = resolveEffectiveSessionSeconds(
+                            dialMinutes = dialMinutes,
+                            totalSeconds = totalSeconds,
+                            initialTotalSeconds = initialTotalSeconds
+                        )
+                        val progressFraction = if (!isRunning) {
+                            1f
+                        } else {
+                            (totalSeconds.toFloat() / effectiveTotalSeconds.toFloat()).coerceIn(0f, 1f)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .padding(vertical = 4.dp)
+                                .clickable(
+                                    enabled = !isRunning,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onCustomModeToggle
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            DashboardArcClock(
+                                timeText = timeFormatted,
+                                statusLabel = selectedSubjectName,
+                                progressFraction = progressFraction,
+                                accentColor = goldColor,
+                                textColor = textMain,
+                                mutedColor = textMuted,
+                                isDark = isDark,
+                                clockSize = 250.dp
+                            )
+                        }
+                    }
                 }
             }
 
@@ -286,6 +312,149 @@ fun TimerWatchesContainer(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun DashboardArcClock(
+    timeText: String,
+    statusLabel: String = "FOCUS",
+    progressFraction: Float,
+    accentColor: Color,
+    textColor: Color,
+    mutedColor: Color,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+    clockSize: Dp = 240.dp
+) {
+    val clampedProgress = progressFraction.coerceIn(0f, 1f)
+    val startAngleDeg = 135f
+    val totalSweepDeg = 270f
+    val activeSweepDeg = totalSweepDeg * clampedProgress
+
+    val trackBaseColor = if (isDark) Color(0x26FFFFFF) else Color(0x22000000)
+    val outerRingColor = accentColor.copy(alpha = if (isDark) 0.28f else 0.35f)
+    val minorTickColor = mutedColor.copy(alpha = if (isDark) 0.35f else 0.30f)
+    val majorTickColor = accentColor.copy(alpha = 0.75f)
+
+    Box(
+        modifier = modifier.size(clockSize),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(clockSize)) {
+            val cx = size.width / 2f
+            val cy = size.height / 2f
+            val minDim = size.minDimension
+
+            val outerRadius = minDim * 0.46f
+            drawCircle(
+                color = outerRingColor,
+                radius = outerRadius,
+                center = Offset(cx, cy),
+                style = Stroke(width = 1.2.dp.toPx())
+            )
+
+            val cardinalAngles = listOf(-90.0, 0.0, 90.0, 180.0)
+            cardinalAngles.forEach { deg ->
+                val rad = deg * (PI / 180.0)
+                val dotX = cx + cos(rad).toFloat() * outerRadius
+                val dotY = cy + sin(rad).toFloat() * outerRadius
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.75f),
+                    radius = 2.6.dp.toPx(),
+                    center = Offset(dotX, dotY)
+                )
+            }
+
+            val gaugeRadius = minDim * 0.37f
+            val gaugeStroke = minDim * 0.052f
+            val arcTopLeft = Offset(cx - gaugeRadius, cy - gaugeRadius)
+            val arcSize = Size(gaugeRadius * 2f, gaugeRadius * 2f)
+
+            drawArc(
+                color = trackBaseColor,
+                startAngle = startAngleDeg,
+                sweepAngle = totalSweepDeg,
+                useCenter = false,
+                topLeft = arcTopLeft,
+                size = arcSize,
+                style = Stroke(width = gaugeStroke, cap = StrokeCap.Round)
+            )
+
+            if (activeSweepDeg > 0.5f) {
+                val activeBrush = Brush.sweepGradient(
+                    0.0f to accentColor.copy(alpha = 0.75f),
+                    0.5f to accentColor,
+                    1.0f to accentColor.copy(alpha = 0.9f),
+                    center = Offset(cx, cy)
+                )
+                drawArc(
+                    brush = activeBrush,
+                    startAngle = startAngleDeg,
+                    sweepAngle = activeSweepDeg,
+                    useCenter = false,
+                    topLeft = arcTopLeft,
+                    size = arcSize,
+                    style = Stroke(width = gaugeStroke, cap = StrokeCap.Round)
+                )
+            }
+
+            val totalTicks = 48
+            val innerTickOuterR = gaugeRadius - gaugeStroke * 0.85f
+            for (i in 0..totalTicks) {
+                val fraction = i.toFloat() / totalTicks.toFloat()
+                val deg = startAngleDeg + totalSweepDeg * fraction
+                val rad = deg * (PI / 180.0)
+                val cosA = cos(rad).toFloat()
+                val sinA = sin(rad).toFloat()
+
+                val isMajor = i % 6 == 0
+                val tickLen = if (isMajor) minDim * 0.042f else minDim * 0.022f
+                val tickStroke = if (isMajor) 2.dp.toPx() else 1.1.dp.toPx()
+                val tickCol = if (fraction <= clampedProgress && isMajor) {
+                    majorTickColor
+                } else if (fraction <= clampedProgress) {
+                    accentColor.copy(alpha = 0.55f)
+                } else {
+                    minorTickColor
+                }
+
+                val startPt = Offset(
+                    cx + cosA * (innerTickOuterR - tickLen),
+                    cy + sinA * (innerTickOuterR - tickLen)
+                )
+                val endPt = Offset(
+                    cx + cosA * innerTickOuterR,
+                    cy + sinA * innerTickOuterR
+                )
+
+                drawLine(
+                    color = tickCol,
+                    start = startPt,
+                    end = endPt,
+                    strokeWidth = tickStroke,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = timeText,
+                color = textColor,
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 1.sp
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = statusLabel.uppercase(),
+                color = accentColor,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = 1.6.sp
+            )
         }
     }
 }
@@ -452,176 +621,7 @@ private fun ClassicRingWatch(
 }
 
 // =============================================================================
-// WATCH STYLE 1: 12-HOUR STYLE DYNAMIC ANALOG WATCH (SINGLE NEEDLE OVER TIME)
-// =============================================================================
-@Composable
-private fun DynamicSessionAnalogWatch(
-    dialMinutes: Float,
-    totalSeconds: Int,
-    initialTotalSeconds: Int,
-    isRunning: Boolean,
-    onCustomModeToggle: () -> Unit,
-    goldColor: Color,
-    textMain: Color,
-    textMuted: Color,
-    isDark: Boolean,
-    timeFormatted: String,
-    hours: Int
-) {
-    val effectiveTotalSeconds = resolveEffectiveSessionSeconds(
-        dialMinutes = dialMinutes,
-        totalSeconds = totalSeconds,
-        initialTotalSeconds = initialTotalSeconds
-    )
-
-    val topTotalMinutes = ((effectiveTotalSeconds + 59) / 60).coerceAtLeast(1)
-
-    val remainingFraction = if (!isRunning) {
-        1f
-    } else {
-        (totalSeconds.toFloat() / effectiveTotalSeconds.toFloat()).coerceIn(0f, 1f)
-    }
-    val elapsedFraction = (1f - remainingFraction).coerceIn(0f, 1f)
-
-    val needleAngleDeg = -90f + (elapsedFraction * 360f)
-
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
-            modifier = Modifier
-                .size(258.dp)
-                .padding(vertical = 4.dp)
-                .clickable(
-                    enabled = !isRunning,
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onCustomModeToggle
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val radius = size.minDimension / 2f - 10.dp.toPx()
-                val center = Offset(size.width / 2f, size.height / 2f)
-
-                drawCircle(
-                    color = if (isDark) Color(0xFF16161F) else Color(0xFFF8FAFC),
-                    radius = radius,
-                    center = center
-                )
-                drawCircle(
-                    color = if (isDark) Color(0xFF232330) else Color(0xFFE2E8F0),
-                    radius = radius,
-                    center = center,
-                    style = Stroke(width = 3.5.dp.toPx())
-                )
-
-                for (i in 0 until 60) {
-                    val angleDeg = (i * 6f) - 90f
-                    val rad = angleDeg * (PI.toFloat() / 180f)
-                    val isHourMark = (i % 5 == 0)
-
-                    val outerPtRadius = radius - 5.dp.toPx()
-                    val innerPtRadius = if (isHourMark) {
-                        radius - 14.dp.toPx()
-                    } else {
-                        radius - 9.dp.toPx()
-                    }
-
-                    val startPt = Offset(
-                        x = center.x + innerPtRadius * cos(rad),
-                        y = center.y + innerPtRadius * sin(rad)
-                    )
-                    val endPt = Offset(
-                        x = center.x + outerPtRadius * cos(rad),
-                        y = center.y + outerPtRadius * sin(rad)
-                    )
-
-                    drawLine(
-                        color = if (isHourMark) {
-                            goldColor.copy(alpha = 0.75f)
-                        } else {
-                            textMuted.copy(alpha = 0.25f)
-                        },
-                        start = startPt,
-                        end = endPt,
-                        strokeWidth = if (isHourMark) 2.2.dp.toPx() else 1.1.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-
-                val sweepRemaining = remainingFraction * 360f
-                if (isRunning && sweepRemaining > 0f) {
-                    drawArc(
-                        color = goldColor.copy(alpha = 0.18f),
-                        startAngle = needleAngleDeg,
-                        sweepAngle = sweepRemaining,
-                        useCenter = false,
-                        topLeft = Offset(center.x - radius, center.y - radius),
-                        size = Size(radius * 2f, radius * 2f),
-                        style = Stroke(width = 8.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
-
-                drawArc(
-                    color = goldColor,
-                    startAngle = needleAngleDeg,
-                    sweepAngle = sweepRemaining,
-                    useCenter = false,
-                    topLeft = Offset(center.x - radius, center.y - radius),
-                    size = Size(radius * 2f, radius * 2f),
-                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-                )
-            }
-
-            Text(
-                text = "$topTotalMinutes",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Black,
-                color = goldColor,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 26.dp)
-            )
-
-            Text(
-                text = timeFormatted,
-                fontSize = if (hours > 0) 26.sp else 32.sp,
-                fontWeight = FontWeight.Black,
-                color = textMain,
-                letterSpacing = (-0.5).sp,
-                modifier = Modifier.align(Alignment.Center)
-            )
-
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val radius = size.minDimension / 2f - 10.dp.toPx()
-                val center = Offset(size.width / 2f, size.height / 2f)
-
-                rotate(degrees = needleAngleDeg + 90f, pivot = center) {
-                    drawLine(
-                        color = goldColor,
-                        start = Offset(center.x, center.y + 14.dp.toPx()),
-                        end = Offset(center.x, center.y - radius * 0.76f),
-                        strokeWidth = 3.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-
-                drawCircle(
-                    color = goldColor,
-                    radius = 5.dp.toPx(),
-                    center = center
-                )
-                drawCircle(
-                    color = if (isDark) Color(0xFF121216) else Color.White,
-                    radius = 2.dp.toPx(),
-                    center = center
-                )
-            }
-        }
-    }
-}
-
-// =============================================================================
-// WATCH STYLE 2: RETRO FLIP CLOCK
+// WATCH STYLE 1: RETRO FLIP CLOCK
 // =============================================================================
 @Composable
 private fun RetroFlipClockWatch(
@@ -753,7 +753,7 @@ private fun RetroFlipClockWatch(
 }
 
 // =============================================================================
-// WATCH STYLE 3: CARBON MATRIX DIGITAL (120 DENSE TICKS)
+// WATCH STYLE 2: CARBON MATRIX DIGITAL (120 DENSE TICKS)
 // =============================================================================
 @Composable
 private fun CarbonMatrixDigitalWatch(
@@ -895,7 +895,7 @@ private fun CarbonMatrixDigitalWatch(
 }
 
 // =============================================================================
-// WATCH STYLE 4: SAND HOURGLASS TIMER (FULL BREAK SCALE + MOUND + MICRO GRAINS)
+// WATCH STYLE 3: SAND HOURGLASS TIMER (FULL BREAK SCALE + MOUND + MICRO GRAINS)
 // =============================================================================
 @Composable
 private fun SandHourglassTimerWatch(
@@ -1095,7 +1095,7 @@ private fun SandHourglassTimerWatch(
 }
 
 // =============================================================================
-// WATCH STYLE 5: WATER WAVE TIMER (EMPTY -> FULL FOR BOTH SESSION & BREAK)
+// WATCH STYLE 4: WATER WAVE TIMER (EMPTY -> FULL FOR BOTH SESSION & BREAK)
 // =============================================================================
 @Composable
 private fun WaterWaveTimerWatch(
@@ -1124,7 +1124,6 @@ private fun WaterWaveTimerWatch(
     val elapsedFraction = (1f - remainingFraction).coerceIn(0f, 1f)
     val progressPercent = (remainingFraction * 100f).roundToInt().coerceIn(0, 100)
 
-    // मेन पेज पर आधा (50%) भरा दिखे, चलने (या ब्रेक चलने) पर खाली से भरते हुए 100% तक जाए
     val tankLevelFraction = if (!isRunning) {
         0.5f
     } else {
