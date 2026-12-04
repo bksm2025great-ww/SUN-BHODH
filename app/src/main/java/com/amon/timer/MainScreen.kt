@@ -365,6 +365,17 @@ fun MainScreen() {
     val isStopwatchMode = (activeModeTypeStr == "STOPWATCH")
     val stopwatchElapsedMillis = TimerService.stopwatchElapsedMillis.value
 
+    val showCompletionDialog = TimerService.showCompletionDialogTrigger.value
+    val showTooShortDialog = TimerService.showSessionTooShortDialogTrigger.value
+    var activeAchievementNotice by remember { mutableStateOf<UnlockedAchievementNotice?>(null) }
+
+    // सेशन चलते वक्त नहीं, और सेशन के पॉपअप बंद होने के बाद (या ऐप खुलने पर) अचीवमेंट पॉपअप दिखाएँ
+    LaunchedEffect(isFocusActive, showCompletionDialog, showTooShortDialog, activeAchievementNotice) {
+        if (!isFocusActive && !showCompletionDialog && !showTooShortDialog && activeAchievementNotice == null) {
+            activeAchievementNotice = AchievementCelebrationManager.findNextUncelebratedAchievement(context)
+        }
+    }
+
     val updateManager = remember { UpdateManager(context) }
     var hasNewUpdate by remember { mutableStateOf(false) }
 
@@ -803,7 +814,8 @@ fun MainScreen() {
         }
     }
 
-    if (TimerService.showCompletionDialogTrigger.value) {
+    // 1. पहले Session Complete Popup
+    if (showCompletionDialog) {
         LaunchedEffect(Unit) {
             delay(15000L)
             TimerService.showCompletionDialogTrigger.value = false
@@ -881,7 +893,8 @@ fun MainScreen() {
         }
     }
 
-    if (TimerService.showSessionTooShortDialogTrigger.value) {
+    // 2. या 5 मिनट से कम होने पर Session Too Short Popup
+    if (!showCompletionDialog && showTooShortDialog) {
         LaunchedEffect(Unit) {
             delay(15000L)
             TimerService.showSessionTooShortDialogTrigger.value = false
@@ -943,6 +956,84 @@ fun MainScreen() {
                         modifier = Modifier.fillMaxWidth().height(44.dp)
                     ) {
                         Text("Got it", color = Color.Black, fontWeight = FontWeight.Black, fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. उसके बाद Achievement Unlocked Celebration Popup (सेशन चलते वक्त नहीं, और एक बार दिखने के बाद दोबारा नहीं)
+    val notice = activeAchievementNotice
+    if (!isFocusActive && !showCompletionDialog && !showTooShortDialog && notice != null) {
+        val dismissCelebration: () -> Unit = {
+            AchievementCelebrationManager.markAsCelebrated(context, notice.id)
+            activeAchievementNotice = null
+        }
+
+        Dialog(onDismissRequest = dismissCelebration) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .clip(RoundedCornerShape(26.dp))
+                    .background(if (isDark) Color(0xFF161622) else Color.White)
+                    .border(1.5.dp, goldColor, RoundedCornerShape(26.dp))
+                    .padding(22.dp)
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        IconButton(
+                            onClick = dismissCelebration,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(if (isDark) Color(0x22FFFFFF) else Color(0x11000000))
+                        ) {
+                            Text("✕", color = textMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(text = notice.icon, fontSize = 44.sp)
+                        }
+                    }
+
+                    Text(
+                        text = "Achievement Unlocked!",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Black,
+                        color = goldColor
+                    )
+
+                    Text(
+                        text = notice.title,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = textMain,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Text(
+                        text = notice.requirement,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = textMuted,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 19.sp
+                    )
+
+                    Button(
+                        onClick = dismissCelebration,
+                        colors = ButtonDefaults.buttonColors(containerColor = goldColor),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                    ) {
+                        Text("Awesome!", color = Color.Black, fontWeight = FontWeight.Black, fontSize = 14.sp)
                     }
                 }
             }
@@ -2032,7 +2123,6 @@ fun HomeTimerTab(
         usageMap
     }
 
-    // 1. + Subject, 2. All, 3. बाकी Subjects ज़्यादा uses (कुल फ़ोकस मिनट्स) के अनुसार
     val activeSortedSubjects = remember(userSubjects, hiddenSubjects, subjectUsageMinutes) {
         userSubjects
             .filter { it !in hiddenSubjects && !it.equals("All", ignoreCase = true) }
