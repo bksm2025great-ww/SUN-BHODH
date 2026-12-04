@@ -1,8 +1,6 @@
 package com.amon.timer
 
-import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,97 +31,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
-
-private const val PREFS_LAST_SESSION = "amon_last_session_prefs"
-private const val KEY_LAST_TIMER_MINUTES = "last_timer_minutes"
-private const val KEY_LAST_POMO_FOCUS_MINUTES = "last_pomo_focus_minutes"
-
-private const val PREFS_BLOCK_CACHE = "amon_block_sheet_cache"
-private const val KEY_CACHED_BLOCK_COUNT = "cached_block_count"
-private const val KEY_CACHED_BLOCK_ENABLED = "cached_block_enabled"
-private const val KEY_CACHED_ICONS_B64 = "cached_icons_b64"
-
-internal fun saveLastNonStopwatchMinutes(
-    context: Context,
-    mode: FocusModeType,
-    durationSeconds: Int,
-    pomodoroConfig: PomodoroConfig?
-) {
-    if (mode == FocusModeType.STOPWATCH) return
-    val mins = ((durationSeconds + 29) / 60).coerceIn(5, 480)
-    val prefs = context.getSharedPreferences(PREFS_LAST_SESSION, Context.MODE_PRIVATE)
-    prefs.edit().apply {
-        putInt(KEY_LAST_TIMER_MINUTES, mins)
-        if (mode == FocusModeType.POMODORO) {
-            putInt(KEY_LAST_POMO_FOCUS_MINUTES, (pomodoroConfig?.focusMinutes ?: mins).coerceIn(5, 480))
-        }
-        apply()
-    }
-}
-
-internal fun getSavedLastTimerMinutes(context: Context): Int {
-    val prefs = context.getSharedPreferences(PREFS_LAST_SESSION, Context.MODE_PRIVATE)
-    if (prefs.contains(KEY_LAST_TIMER_MINUTES)) {
-        return prefs.getInt(KEY_LAST_TIMER_MINUTES, 25).coerceIn(5, 480)
-    }
-    // Fallback to last recorded non-stopwatch session from storage if available
-    val lastNonStopwatch = try {
-        FocusSessionManager.getAllSessions(context)
-            .lastOrNull { !it.mode.equals("STOPWATCH", ignoreCase = true) && it.durationMinutes >= 5 }
-    } catch (_: Exception) {
-        null
-    }
-    val initialMins = lastNonStopwatch?.durationMinutes?.coerceIn(5, 480) ?: 25
-    prefs.edit().putInt(KEY_LAST_TIMER_MINUTES, initialMins).apply()
-    return initialMins
-}
-
-private fun loadCachedBlockedPreview(context: Context): Triple<List<Bitmap>, Int, Boolean> {
-    val prefs = context.getSharedPreferences(PREFS_BLOCK_CACHE, Context.MODE_PRIVATE)
-    val count = prefs.getInt(KEY_CACHED_BLOCK_COUNT, 0)
-    val enabled = prefs.getBoolean(KEY_CACHED_BLOCK_ENABLED, true)
-    val rawIcons = prefs.getString(KEY_CACHED_ICONS_B64, "") ?: ""
-    val bitmaps = if (rawIcons.isNotBlank()) {
-        rawIcons.split("||").mapNotNull { chunk ->
-            try {
-                val bytes = android.util.Base64.decode(chunk, android.util.Base64.DEFAULT)
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            } catch (_: Exception) {
-                null
-            }
-        }
-    } else {
-        emptyList()
-    }
-    return Triple(bitmaps, count, enabled)
-}
-
-private fun saveCachedBlockedPreview(
-    context: Context,
-    bitmaps: List<Bitmap>,
-    count: Int,
-    enabled: Boolean
-) {
-    val prefs = context.getSharedPreferences(PREFS_BLOCK_CACHE, Context.MODE_PRIVATE)
-    val encoded = bitmaps.take(3).mapNotNull { bmp ->
-        try {
-            val out = ByteArrayOutputStream()
-            bmp.compress(Bitmap.CompressFormat.PNG, 85, out)
-            android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
-        } catch (_: Exception) {
-            null
-        }
-    }.joinToString("||")
-
-    prefs.edit()
-        .putInt(KEY_CACHED_BLOCK_COUNT, count)
-        .putBoolean(KEY_CACHED_BLOCK_ENABLED, enabled)
-        .putString(KEY_CACHED_ICONS_B64, encoded)
-        .apply()
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -134,7 +42,6 @@ fun FocusLauncherBottomSheet(
     textMain: Color,
     textMuted: Color,
     initialMode: FocusModeType = FocusModeType.TIMER,
-    initialTimerMinutes: Int? = null,
     availableSubjects: List<String>,
     selectedSubject: String,
     onSubjectChange: (String) -> Unit,
@@ -145,19 +52,11 @@ fun FocusLauncherBottomSheet(
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val savedTimerMins = remember {
-        initialTimerMinutes?.coerceIn(5, 480) ?: getSavedLastTimerMinutes(context)
-    }
-    val savedPomoFocusMins = remember {
-        val prefs = context.getSharedPreferences(PREFS_LAST_SESSION, Context.MODE_PRIVATE)
-        prefs.getInt(KEY_LAST_POMO_FOCUS_MINUTES, savedTimerMins).coerceIn(5, 480)
-    }
-
     var currentMode by remember { mutableStateOf(initialMode) }
-    var timerMinutes by remember { mutableIntStateOf(savedTimerMins) }
+    var timerMinutes by remember { mutableIntStateOf(25) }
 
     // Pomodoro states
-    var pomoFocusMinutes by remember { mutableIntStateOf(savedPomoFocusMins) }
+    var pomoFocusMinutes by remember { mutableIntStateOf(25) }
     var pomoShortBreak by remember { mutableIntStateOf(5) }
     var pomoLongBreak by remember { mutableIntStateOf(15) }
     var pomoRounds by remember { mutableIntStateOf(4) }
@@ -167,16 +66,13 @@ fun FocusLauncherBottomSheet(
     var showDrumTimeDialog by remember { mutableStateOf(false) }
     var isEditingPomodoroFocus by remember { mutableStateOf(false) }
 
-    // Load last cached blocked apps immediately (no initial loading flicker)
-    val initialCached = remember { loadCachedBlockedPreview(context) }
-    var blockedIconBitmaps by remember { mutableStateOf(initialCached.first) }
-    var totalBlockedCount by remember { mutableIntStateOf(initialCached.second) }
-    var isBlockerEnabled by remember { mutableStateOf(initialCached.third) }
+    // Blocked apps preview icons loaded in background
+    var blockedIconBitmaps by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
+    var totalBlockedCount by remember { mutableIntStateOf(0) }
+    var isBlockerEnabled by remember { mutableStateOf(true) }
 
-    // Refresh blocked apps silently in background after a short delay
     LaunchedEffect(Unit) {
-        delay(650L)
-        val freshData = withContext(Dispatchers.IO) {
+        val (bitmaps, count, enabled) = withContext(Dispatchers.IO) {
             val blockedPkgs = BlockAppManager.getBlockedPackages(context)
             val apps = BlockAppManager.getLaunchableApps(context)
             val matchedIcons = apps
@@ -184,13 +80,11 @@ fun FocusLauncherBottomSheet(
                 .sortedBy { it.appName.lowercase() }
                 .take(3)
                 .mapNotNull { it.icon?.toBitmap(width = 72, height = 72) }
-            val enabled = BlockAppManager.isBlockingEnabled(context)
-            saveCachedBlockedPreview(context, matchedIcons, blockedPkgs.size, enabled)
-            Triple(matchedIcons, blockedPkgs.size, enabled)
+            Triple(matchedIcons, blockedPkgs.size, BlockAppManager.isBlockingEnabled(context))
         }
-        blockedIconBitmaps = freshData.first
-        totalBlockedCount = freshData.second
-        isBlockerEnabled = freshData.third
+        blockedIconBitmaps = bitmaps
+        totalBlockedCount = count
+        isBlockerEnabled = enabled
     }
 
     val glassBorder = if (isDark) Color(0x2AFFFFFF) else Color(0xFFCBD5E1)
@@ -254,8 +148,8 @@ fun FocusLauncherBottomSheet(
                     .padding(3.dp)
             ) {
                 Row(modifier = Modifier.fillMaxSize()) {
-                    FocusModeType.entries.forEach { mode ->
-                        val isSelected = currentMode == mode
+                    FocusModeType.entries.forEach { modeItem ->
+                        val isSelected = currentMode == modeItem
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -265,11 +159,11 @@ fun FocusLauncherBottomSheet(
                                 .background(if (isSelected) goldColor else Color.Transparent)
                                 .clickable {
                                     FocusSoundManager.triggerHaptic(context, false)
-                                    currentMode = mode
+                                    currentMode = modeItem
                                 }
                         ) {
                             Text(
-                                text = mode.title,
+                                text = modeItem.title,
                                 color = if (isSelected) Color.Black else textMuted,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.ExtraBold
@@ -617,9 +511,7 @@ fun FocusLauncherBottomSheet(
                     FocusSoundManager.triggerHaptic(context, false)
                     when (currentMode) {
                         FocusModeType.TIMER -> {
-                            val secs = timerMinutes * 60
-                            saveLastNonStopwatchMinutes(context, FocusModeType.TIMER, secs, null)
-                            onStartFocus(FocusModeType.TIMER, secs, null)
+                            onStartFocus(FocusModeType.TIMER, timerMinutes * 60, null)
                         }
                         FocusModeType.STOPWATCH -> {
                             onStartFocus(FocusModeType.STOPWATCH, 0, null)
@@ -632,9 +524,7 @@ fun FocusLauncherBottomSheet(
                                 totalRounds = pomoRounds,
                                 autoStartNextFocus = pomoAutoStartNext
                             )
-                            val secs = pomoFocusMinutes * 60
-                            saveLastNonStopwatchMinutes(context, FocusModeType.POMODORO, secs, cfg)
-                            onStartFocus(FocusModeType.POMODORO, secs, cfg)
+                            onStartFocus(FocusModeType.POMODORO, pomoFocusMinutes * 60, cfg)
                         }
                     }
                     onDismiss()
