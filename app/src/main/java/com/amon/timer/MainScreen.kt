@@ -80,6 +80,173 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
+private data class MainAchievementNotice(
+    val id: String,
+    val title: String,
+    val icon: String,
+    val requirement: String
+)
+
+private fun findNextUncelebratedMainAchievement(context: Context): MainAchievementNotice? {
+    val sessions = try {
+        FocusSessionManager.getAllSessions(context)
+    } catch (_: Exception) {
+        emptyList()
+    }
+    if (sessions.isEmpty()) return null
+
+    val prefs = context.getSharedPreferences("amon_achievement_celebrations", Context.MODE_PRIVATE)
+    val celebratedIds = try {
+        prefs.getStringSet("celebrated_achievement_ids", emptySet()) ?: emptySet()
+    } catch (_: Exception) {
+        emptySet()
+    }
+
+    val totalMinutes = sessions.sumOf { it.durationMinutes }
+    val totalHours = totalMinutes / 60
+    val totalSessions = sessions.size
+    val streakDays = calculateStreakDays(sessions)
+    val maxSittingMins = sessions.maxOfOrNull { it.durationMinutes } ?: 0
+
+    val dateTimeFormats = listOf(
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()),
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()),
+        SimpleDateFormat("dd MMM yyyy HH:mm", Locale.getDefault())
+    )
+    val dayOnlyFormats = listOf(
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()),
+        SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+    )
+    val dayKeyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    val monthKeyFormat = SimpleDateFormat("yyyy-MM", Locale.getDefault())
+
+    var earlyBird60 = false
+    var midnight60 = false
+    var nightOwl45 = false
+
+    val subjectsByDay = mutableMapOf<String, MutableSet<String>>()
+    val minutesByDay = mutableMapOf<String, Int>()
+    val subjectMinutesByMonth = mutableMapOf<String, MutableMap<String, Int>>()
+    val allDistinctSubjects = mutableSetOf<String>()
+
+    sessions.forEach { session ->
+        val cleanSubj = session.subject.trim()
+        if (cleanSubj.isNotEmpty() && !cleanSubj.equals("All", ignoreCase = true)) {
+            allDistinctSubjects.add(cleanSubj.lowercase(Locale.getDefault()))
+        }
+
+        var parsedDt: Date? = null
+        for (fmt in dateTimeFormats) {
+            try {
+                val d = fmt.parse(session.date)
+                if (d != null) {
+                    parsedDt = d
+                    break
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (parsedDt != null) {
+            val cal = Calendar.getInstance().apply { time = parsedDt }
+            val hour = cal.get(Calendar.HOUR_OF_DAY)
+            if (hour in 4..6 && session.durationMinutes >= 60) earlyBird60 = true
+            if (hour >= 22 && session.durationMinutes >= 60) midnight60 = true
+            if ((hour >= 23 || hour in 0..2) && session.durationMinutes >= 45) nightOwl45 = true
+        }
+
+        var parsedDay: Date? = parsedDt
+        if (parsedDay == null) {
+            for (fmt in dayOnlyFormats) {
+                try {
+                    val d = fmt.parse(session.date)
+                    if (d != null) {
+                        parsedDay = d
+                        break
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        if (parsedDay != null) {
+            val dKey = dayKeyFormat.format(parsedDay)
+            val mKey = monthKeyFormat.format(parsedDay)
+            minutesByDay[dKey] = (minutesByDay[dKey] ?: 0) + session.durationMinutes
+
+            if (cleanSubj.isNotEmpty() && !cleanSubj.equals("All", ignoreCase = true)) {
+                val subjKey = cleanSubj.lowercase(Locale.getDefault())
+                subjectsByDay.getOrPut(dKey) { mutableSetOf() }.add(subjKey)
+                val monthMap = subjectMinutesByMonth.getOrPut(mKey) { mutableMapOf() }
+                monthMap[subjKey] = (monthMap[subjKey] ?: 0) + session.durationMinutes
+            }
+        }
+    }
+
+    val dailyGoalMins = try {
+        val savedHours = context.getSharedPreferences("amon_stats_goals", Context.MODE_PRIVATE)
+            .getFloat("daily_goal_hours", 0f)
+        if (savedHours > 0f) (savedHours * 60).toInt() else 30
+    } catch (_: Exception) {
+        30
+    }
+
+    val goalHitDaysCount = minutesByDay.values.count { it >= dailyGoalMins }
+    val maxSubjectsInDay = subjectsByDay.values.maxOfOrNull { it.size } ?: 0
+    val maxSubjects10hMonth = subjectMinutesByMonth.values.maxOfOrNull { monthMap ->
+        monthMap.values.count { it >= 600 }
+    } ?: 0
+
+    val candidates = listOf(
+        MainAchievementNotice("b_first_step", "First Step", "🎯", "Successfully complete your first 25-minute focus session.") to (maxSittingMins >= 25),
+        MainAchievementNotice("b_trio", "Discipline Trio", "🔥", "Maintain an active daily focus streak for 3 consecutive days.") to (streakDays >= 3),
+        MainAchievementNotice("b_titan", "Weekly Titan", "⚡", "Maintain an unbroken focus streak for 7 consecutive days.") to (streakDays >= 7),
+        MainAchievementNotice("b_iron_will", "Iron Will", "🧱", "Complete 10 sessions without giving up.") to (totalSessions >= 10),
+        MainAchievementNotice("b_unbreakable_14", "Unbreakable 14", "🏅", "Keep your daily focus streak alive for 14 straight days.") to (streakDays >= 14),
+        MainAchievementNotice("b_zero_giveup_20", "Zero-Give-Up Run", "🚀", "Complete 20 focus sessions with steady consistency.") to (totalSessions >= 20),
+        MainAchievementNotice("b_iron_habit", "Iron Habit", "🛡️", "Achieve an unbroken 30-day focus streak.") to (streakDays >= 30),
+
+        MainAchievementNotice("b_hour", "Hour of Power", "⏱️", "Complete a continuous 60-minute focus session in a single sitting.") to (maxSittingMins >= 60),
+        MainAchievementNotice("b_deep_sprint_90", "Deep Sprint", "🎯", "Stay locked in for 90 minutes in a single focus session.") to (maxSittingMins >= 90),
+        MainAchievementNotice("b_monk", "Monk Mode", "🧘‍♂️", "Complete an uninterrupted 120-minute (2 hours) deep work session in a single sitting.") to (maxSittingMins >= 120),
+        MainAchievementNotice("b_early", "Early Bird Titan", "🌅", "Complete a full 60-minute focus session between 4:00 AM and 7:00 AM.") to earlyBird60,
+        MainAchievementNotice("b_night", "Midnight Marauder", "🌙", "Complete a focus session of 60 minutes or more after 10:00 PM.") to midnight60,
+        MainAchievementNotice("b_night_owl", "Night Owl", "🦉", "Complete a 45-minute focus session between 11:00 PM and 3:00 AM.") to nightOwl45,
+
+        MainAchievementNotice("b_10h", "Bronze Scholar", "🥉", "Accumulate 10 total hours of dedicated focus.") to (totalHours >= 10),
+        MainAchievementNotice("b_50h", "Silver Master", "🥈", "Accumulate 50 total hours of dedicated focus.") to (totalHours >= 50),
+        MainAchievementNotice("b_100h", "Century King", "👑", "Complete 100 total hours of deep focus.") to (totalHours >= 100),
+        MainAchievementNotice("b_250h", "Elite Focus", "🎖️", "Reach 250 total hours of dedicated focus.") to (totalHours >= 250),
+        MainAchievementNotice("b_350h", "Vanguard Knight", "⚔️", "Reach 350 total hours of dedicated focus.") to (totalHours >= 350),
+        MainAchievementNotice("b_500h", "Platinum Master", "💎", "Achieve 500 total hours of deep work.") to (totalHours >= 500),
+        MainAchievementNotice("b_750h", "Ace of Amon", "♠️", "Achieve 750 total hours of focus (Top 1% Club).") to (totalHours >= 750),
+        MainAchievementNotice("b_800h", "Crown Sovereign", "⚜️", "Reach 800 total hours of focused discipline.") to (totalHours >= 800),
+        MainAchievementNotice("b_1000h", "Emperor of Amon", "🏛️", "Cross 1000 total hours of focus (Supreme Sovereign).") to (totalHours >= 1000),
+        MainAchievementNotice("b_1950h", "Grandmaster of Eternity", "🌌", "Complete 1950 total hours of focus (Legendary Focus Master).") to (totalHours >= 1950),
+
+        MainAchievementNotice("b_subject_explorer", "Subject Explorer", "🧭", "Study across at least 5 different subjects.") to (allDistinctSubjects.size >= 5),
+        MainAchievementNotice("b_polymath", "Polymath", "📚", "Complete focus sessions across 3 different subjects within a single day.") to (maxSubjectsInDay >= 3),
+        MainAchievementNotice("b_goal_crusher", "Daily Goal Crusher", "🎯", "Hit your daily focus goal on 5 separate days.") to (goalHitDaysCount >= 5),
+        MainAchievementNotice("b_davinci", "The Da Vinci Mind", "🎨", "Log 10+ focus hours each across 8 or more distinct subjects within a single month.") to (maxSubjects10hMonth >= 8)
+    )
+
+    return candidates.firstOrNull { (notice, isUnlocked) ->
+        isUnlocked && notice.id !in celebratedIds
+    }?.first
+}
+
+private fun markMainAchievementCelebrated(context: Context, achievementId: String) {
+    if (achievementId.isBlank()) return
+    val prefs = context.getSharedPreferences("amon_achievement_celebrations", Context.MODE_PRIVATE)
+    val updated = try {
+        (prefs.getStringSet("celebrated_achievement_ids", emptySet()) ?: emptySet()).toMutableSet()
+    } catch (_: Exception) {
+        mutableSetOf()
+    }
+    updated.add(achievementId)
+    try {
+        prefs.edit().putStringSet("celebrated_achievement_ids", updated).apply()
+    } catch (_: Exception) {}
+}
+
 @Composable
 fun VectorGoldTrophy(
     tint: Color,
@@ -367,12 +534,11 @@ fun MainScreen() {
 
     val showCompletionDialog = TimerService.showCompletionDialogTrigger.value
     val showTooShortDialog = TimerService.showSessionTooShortDialogTrigger.value
-    var activeAchievementNotice by remember { mutableStateOf<UnlockedAchievementNotice?>(null) }
+    var activeAchievementNotice by remember { mutableStateOf<MainAchievementNotice?>(null) }
 
-    // सेशन चलते वक्त नहीं, और सेशन के पॉपअप बंद होने के बाद (या ऐप खुलने पर) अचीवमेंट पॉपअप दिखाएँ
     LaunchedEffect(isFocusActive, showCompletionDialog, showTooShortDialog, activeAchievementNotice) {
         if (!isFocusActive && !showCompletionDialog && !showTooShortDialog && activeAchievementNotice == null) {
-            activeAchievementNotice = AchievementCelebrationManager.findNextUncelebratedAchievement(context)
+            activeAchievementNotice = findNextUncelebratedMainAchievement(context)
         }
     }
 
@@ -962,11 +1128,11 @@ fun MainScreen() {
         }
     }
 
-    // 3. उसके बाद Achievement Unlocked Celebration Popup (सेशन चलते वक्त नहीं, और एक बार दिखने के बाद दोबारा नहीं)
+    // 3. उसके बाद Achievement Unlocked Celebration Popup
     val notice = activeAchievementNotice
     if (!isFocusActive && !showCompletionDialog && !showTooShortDialog && notice != null) {
         val dismissCelebration: () -> Unit = {
-            AchievementCelebrationManager.markAsCelebrated(context, notice.id)
+            markMainAchievementCelebrated(context, notice.id)
             activeAchievementNotice = null
         }
 
