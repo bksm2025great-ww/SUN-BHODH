@@ -256,10 +256,15 @@ fun TimerWatchesContainer(
                             totalSeconds = totalSeconds,
                             initialTotalSeconds = initialTotalSeconds
                         )
-                        val progressFraction = if (!isRunning) {
-                            1f
+                        val remainingFraction = if (!isRunning) {
+                            0f
                         } else {
                             (totalSeconds.toFloat() / effectiveTotalSeconds.toFloat()).coerceIn(0f, 1f)
+                        }
+                        val elapsedFraction = if (!isRunning) {
+                            0f
+                        } else {
+                            (1f - remainingFraction).coerceIn(0f, 1f)
                         }
                         Box(
                             modifier = Modifier
@@ -275,7 +280,7 @@ fun TimerWatchesContainer(
                             DashboardArcClock(
                                 timeText = timeFormatted,
                                 statusLabel = selectedSubjectName,
-                                progressFraction = progressFraction,
+                                progressFraction = elapsedFraction,
                                 accentColor = goldColor,
                                 textColor = textMain,
                                 mutedColor = textMuted,
