@@ -28,7 +28,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -49,15 +48,177 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import com.airbnb.lottie.compose.*
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 private data class ProfileBadgePill(
     val title: String,
     val emoji: String,
+    val groupKey: String,
+    val rank: Int,
     val isUnlocked: Boolean
 )
+
+/**
+ * Hierarchy के आधार पर Profile की पट्टी में दिखने वाले असली Badges निकालता है:
+ * एक ही hierarchy group में यदि कई badges unlocked हैं, तो सिर्फ़ सबसे ऊँचा rank वाला badge दिखेगा।
+ */
+private fun computeHierarchyProfileBadges(
+    context: Context,
+    sessions: List<FocusSession>
+): List<ProfileBadgePill> {
+    val totalMinutes = sessions.sumOf { it.durationMinutes }
+    val totalHours = totalMinutes / 60
+    val totalSessions = sessions.size
+    val streakDays = calculateStreakDays(sessions)
+    val maxSittingMins = sessions.maxOfOrNull { it.durationMinutes } ?: 0
+
+    val dateTimeFormats = listOf(
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()),
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()),
+        SimpleDateFormat("dd MMM yyyy HH:mm", Locale.getDefault())
+    )
+    val dayOnlyFormats = listOf(
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()),
+        SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
+    )
+    val dayKeyFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    val monthKeyFormat = SimpleDateFormat("yyyy-MM", Locale.getDefault())
+
+    var earlyBird60 = false
+    var midnight60 = false
+    var nightOwl45 = false
+
+    val subjectsByDay = mutableMapOf<String, MutableSet<String>>()
+    val minutesByDay = mutableMapOf<String, Int>()
+    val subjectMinutesByMonth = mutableMapOf<String, MutableMap<String, Int>>()
+    val allDistinctSubjects = mutableSetOf<String>()
+
+    sessions.forEach { session ->
+        val cleanSubj = session.subject.trim()
+        if (cleanSubj.isNotEmpty() && !cleanSubj.equals("All", ignoreCase = true)) {
+            allDistinctSubjects.add(cleanSubj.lowercase(Locale.getDefault()))
+        }
+
+        var parsedDt: Date? = null
+        for (fmt in dateTimeFormats) {
+            try {
+                val d = fmt.parse(session.date)
+                if (d != null) {
+                    parsedDt = d
+                    break
+                }
+            } catch (_: Exception) {}
+        }
+
+        if (parsedDt != null) {
+            val cal = Calendar.getInstance().apply { time = parsedDt }
+            val hour = cal.get(Calendar.HOUR_OF_DAY)
+            if (hour in 4..6 && session.durationMinutes >= 60) earlyBird60 = true
+            if (hour >= 22 && session.durationMinutes >= 60) midnight60 = true
+            if ((hour >= 23 || hour in 0..2) && session.durationMinutes >= 45) nightOwl45 = true
+        }
+
+        var parsedDay: Date? = parsedDt
+        if (parsedDay == null) {
+            for (fmt in dayOnlyFormats) {
+                try {
+                    val d = fmt.parse(session.date)
+                    if (d != null) {
+                        parsedDay = d
+                        break
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        if (parsedDay != null) {
+            val dKey = dayKeyFormat.format(parsedDay)
+            val mKey = monthKeyFormat.format(parsedDay)
+            minutesByDay[dKey] = (minutesByDay[dKey] ?: 0) + session.durationMinutes
+
+            if (cleanSubj.isNotEmpty() && !cleanSubj.equals("All", ignoreCase = true)) {
+                val subjKey = cleanSubj.lowercase(Locale.getDefault())
+                subjectsByDay.getOrPut(dKey) { mutableSetOf() }.add(subjKey)
+                val monthMap = subjectMinutesByMonth.getOrPut(mKey) { mutableMapOf() }
+                monthMap[subjKey] = (monthMap[subjKey] ?: 0) + session.durationMinutes
+            }
+        }
+    }
+
+    val dailyGoalMins = try {
+        val savedHours = context.getSharedPreferences("amon_stats_goals", Context.MODE_PRIVATE)
+            .getFloat("daily_goal_hours", 0f)
+        if (savedHours > 0f) (savedHours * 60).toInt() else 30
+    } catch (_: Exception) {
+        30
+    }
+
+    val goalHitDaysCount = minutesByDay.values.count { it >= dailyGoalMins }
+    val maxSubjectsInDay = subjectsByDay.values.maxOfOrNull { it.size } ?: 0
+    val maxSubjects10hMonth = subjectMinutesByMonth.values.maxOfOrNull { monthMap ->
+        monthMap.values.count { it >= 600 }
+    } ?: 0
+
+    val allCandidates = listOf(
+        // Streak days hierarchy
+        ProfileBadgePill("3-Day Streak", "🔥", "streak_days", 1, streakDays >= 3),
+        ProfileBadgePill("7-Day Streak", "⚡", "streak_days", 2, streakDays >= 7),
+        ProfileBadgePill("14-Day Streak", "🏅", "streak_days", 3, streakDays >= 14),
+        ProfileBadgePill("30-Day Streak", "🛡️", "streak_days", 4, streakDays >= 30),
+
+        // Session count hierarchy
+        ProfileBadgePill("First Focus", "🎯", "session_count", 1, maxSittingMins >= 25),
+        ProfileBadgePill("Iron Will", "🧱", "session_count", 2, totalSessions >= 10),
+        ProfileBadgePill("20-Session Run", "🚀", "session_count", 3, totalSessions >= 20),
+
+        // Single sitting hierarchy
+        ProfileBadgePill("60m Sitting", "⏱️", "sitting", 1, maxSittingMins >= 60),
+        ProfileBadgePill("90m Sprint", "🎯", "sitting", 2, maxSittingMins >= 90),
+        ProfileBadgePill("Monk Mode", "🧘‍♂️", "sitting", 3, maxSittingMins >= 120),
+
+        // Total hours hierarchy
+        ProfileBadgePill("Bronze Scholar", "🥉", "hours", 1, totalHours >= 10),
+        ProfileBadgePill("Silver Master", "🥈", "hours", 2, totalHours >= 50),
+        ProfileBadgePill("Century King", "👑", "hours", 3, totalHours >= 100),
+        ProfileBadgePill("Elite Focus", "🎖️", "hours", 4, totalHours >= 250),
+        ProfileBadgePill("Vanguard Knight", "⚔️", "hours", 5, totalHours >= 350),
+        ProfileBadgePill("Platinum Master", "💎", "hours", 6, totalHours >= 500),
+        ProfileBadgePill("Ace of Amon", "♠️", "hours", 7, totalHours >= 750),
+        ProfileBadgePill("Crown Sovereign", "⚜️", "hours", 8, totalHours >= 800),
+        ProfileBadgePill("Emperor of Amon", "🏛️", "hours", 9, totalHours >= 1000),
+        ProfileBadgePill("Grandmaster", "🌌", "hours", 10, totalHours >= 1950),
+
+        // Special / timing / mastery badges
+        ProfileBadgePill("Early Bird Titan", "🌅", "early_bird", 1, earlyBird60),
+        ProfileBadgePill("Midnight Marauder", "🌙", "midnight", 1, midnight60),
+        ProfileBadgePill("Night Owl", "🦉", "night_owl", 1, nightOwl45),
+        ProfileBadgePill("Subject Explorer", "🧭", "subjects_count", 1, allDistinctSubjects.size >= 5),
+        ProfileBadgePill("Polymath", "📚", "polymath", 1, maxSubjectsInDay >= 3),
+        ProfileBadgePill("Goal Crusher", "🎯", "goal_crusher", 1, goalHitDaysCount >= 5),
+        ProfileBadgePill("The Da Vinci Mind", "🎨", "davinci", 1, maxSubjects10hMonth >= 8)
+    )
+
+    val unlockedTopByGroup = allCandidates
+        .filter { it.isUnlocked }
+        .groupBy { it.groupKey }
+        .mapNotNull { (_, groupItems) -> groupItems.maxByOrNull { it.rank } }
+        .sortedByDescending { it.rank }
+
+    return if (unlockedTopByGroup.isNotEmpty()) {
+        unlockedTopByGroup
+    } else {
+        listOf(
+            ProfileBadgePill("Bronze Scholar", "🥉", "hours", 1, false),
+            ProfileBadgePill("3-Day Streak", "🔥", "streak_days", 1, false),
+            ProfileBadgePill("Monk Mode", "🧘‍♂️", "sitting", 3, false)
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,24 +265,11 @@ fun ProfileScreen() {
         }
     }
 
-    val allSessions = remember { FocusSessionManager.getAllSessions(context) }
-    val totalFocusedMinutes = remember(allSessions) {
-        allSessions.sumOf { it.durationMinutes }
+    val allSessions = remember {
+        try { FocusSessionManager.getAllSessions(context) } catch (_: Exception) { emptyList() }
     }
-    val streakDays = remember(allSessions) {
-        calculateStreakDays(allSessions)
-    }
-
-    val badgePills = remember(allSessions, totalFocusedMinutes, streakDays) {
-        listOf(
-            ProfileBadgePill("First Focus", "🏆", allSessions.isNotEmpty()),
-            ProfileBadgePill("3-Day Streak", "🔥", streakDays >= 3),
-            ProfileBadgePill("7-Day Streak", "⚡", streakDays >= 7),
-            ProfileBadgePill("5h Club", "⏱️", totalFocusedMinutes >= 300),
-            ProfileBadgePill("10h Club", "🎯", totalFocusedMinutes >= 600),
-            ProfileBadgePill("25h Club", "💎", totalFocusedMinutes >= 1500),
-            ProfileBadgePill("50h Club", "👑", totalFocusedMinutes >= 3000)
-        )
+    val badgePills = remember(allSessions) {
+        computeHierarchyProfileBadges(context, allSessions)
     }
 
     val isDark = ThemeManager.isDarkTheme.value
@@ -173,7 +321,6 @@ fun ProfileScreen() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // ================= TOP PROFILE HEADER (ONLY NAME) =================
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -222,7 +369,7 @@ fun ProfileScreen() {
             }
         }
 
-        // ================= IDEA 1: HORIZONTAL ACHIEVEMENT BADGE STRIP =================
+        // ================= HIERARCHY ACHIEVEMENTS STRIP =================
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
@@ -254,8 +401,7 @@ fun ProfileScreen() {
                 ) {
                     Text(
                         text = badge.emoji,
-                        fontSize = 13.sp,
-                        modifier = Modifier.alpha(if (badge.isUnlocked) 1f else 0.45f)
+                        fontSize = 13.sp
                     )
                     Text(
                         text = badge.title,
@@ -341,7 +487,6 @@ fun ProfileScreen() {
                 )
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // 1. App Updates Item
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -516,7 +661,6 @@ fun ProfileScreen() {
                     }
                 }
 
-                // Thin Divider Line
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -525,7 +669,6 @@ fun ProfileScreen() {
                         .background(cardBorder.copy(alpha = 0.45f))
                 )
 
-                // 2. Help & Support Item
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -562,7 +705,6 @@ fun ProfileScreen() {
                         Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(cardBorder.copy(alpha = 0.5f)))
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Report a Bug
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -605,7 +747,6 @@ fun ProfileScreen() {
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Send Feedback
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -648,7 +789,6 @@ fun ProfileScreen() {
                     }
                 }
 
-                // Thin Divider Line
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -657,7 +797,6 @@ fun ProfileScreen() {
                         .background(cardBorder.copy(alpha = 0.45f))
                 )
 
-                // 3. Share with Friends Item
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -701,7 +840,6 @@ fun ProfileScreen() {
             }
         }
 
-        // ================= BOTTOM BALANCED ILLUSTRATION & FOOTER =================
         Spacer(modifier = Modifier.height(2.dp))
 
         val lottieComposition by rememberLottieComposition(
@@ -723,7 +861,6 @@ fun ProfileScreen() {
                 progress = { lottieProgress },
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(if (isDark) 0.95f else 1.0f)
             )
         }
 
@@ -749,7 +886,6 @@ fun ProfileScreen() {
         }
     }
 
-    // ================= EDIT PROFILE SHEET (ONLY NAME) =================
     if (showEditProfileSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var tempName by remember { mutableStateOf(currentUserName) }
