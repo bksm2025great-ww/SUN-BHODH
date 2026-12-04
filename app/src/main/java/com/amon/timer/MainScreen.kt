@@ -489,6 +489,7 @@ fun MainScreen() {
             onInitialTotalSecondsChange = { initialTotalSeconds = it },
             areControlsVisible = areControlsVisible || isPaused,
             onNavigateToStats = { showStreakBottomSheet = true },
+            onOpenBlockTab = { currentNavIndex = 2 },
             onStartStopwatch = {
                 FocusSoundManager.playCompletionSound(context)
                 context.startService(Intent(context, TimerService::class.java).apply {
@@ -643,6 +644,7 @@ fun MainScreen() {
                         onInitialTotalSecondsChange = { initialTotalSeconds = it },
                         areControlsVisible = true,
                         onNavigateToStats = { showStreakBottomSheet = true },
+                        onOpenBlockTab = { currentNavIndex = 2 },
                         onStartStopwatch = {
                             FocusSoundManager.playCompletionSound(context)
                             context.startService(Intent(context, TimerService::class.java).apply {
@@ -1984,6 +1986,10 @@ fun HomeTimerTab(
         mutableIntStateOf(if (savedHours > 0f) (savedHours * 60).toInt() else 30)
     }
 
+    val allSessionsForSubjects = remember(isFocusActive, TimerService.showCompletionDialogTrigger.value) {
+        try { FocusSessionManager.getAllSessions(context) } catch (_: Exception) { emptyList() }
+    }
+
     LaunchedEffect(isFocusActive, TimerService.showCompletionDialogTrigger.value) {
         val updatedHours = try {
             context.getSharedPreferences("amon_stats_goals", Context.MODE_PRIVATE)
@@ -1994,9 +2000,8 @@ fun HomeTimerTab(
         dailyGoalMinutes = if (updatedHours > 0f) (updatedHours * 60).toInt() else 30
 
         if (!isFocusActive) {
-            val sessions = try { FocusSessionManager.getAllSessions(context) } catch (_: Exception) { emptyList() }
-            streakDays = calculateStreakDays(sessions)
-            todayStudiedMinutes = calculateTodayMinutesFromSessions(sessions)
+            streakDays = calculateStreakDays(allSessionsForSubjects)
+            todayStudiedMinutes = calculateTodayMinutesFromSessions(allSessionsForSubjects)
         }
     }
 
@@ -2016,8 +2021,26 @@ fun HomeTimerTab(
     val swMainTime = String.format("%02d:%02d:%02d", swH, swM, swS)
     val swMilliText = String.format(".%02d", swMs)
 
-    val activeSortedSubjects = remember(userSubjects, hiddenSubjects) {
-        userSubjects.filter { it !in hiddenSubjects }
+    val subjectUsageMinutes = remember(allSessionsForSubjects) {
+        val usageMap = mutableMapOf<String, Int>()
+        allSessionsForSubjects.forEach { session ->
+            val key = session.subject.trim().lowercase(Locale.getDefault())
+            if (key.isNotEmpty() && key != "all") {
+                usageMap[key] = (usageMap[key] ?: 0) + session.durationMinutes
+            }
+        }
+        usageMap
+    }
+
+    // 1. + Subject, 2. All, 3. बाकी Subjects ज़्यादा uses (कुल फ़ोकस मिनट्स) के अनुसार
+    val activeSortedSubjects = remember(userSubjects, hiddenSubjects, subjectUsageMinutes) {
+        userSubjects
+            .filter { it !in hiddenSubjects && !it.equals("All", ignoreCase = true) }
+            .sortedWith(
+                compareByDescending<String> { subj ->
+                    subjectUsageMinutes[subj.trim().lowercase(Locale.getDefault())] ?: 0
+                }.thenBy { it.lowercase(Locale.getDefault()) }
+            )
     }
 
     val availableSuggestions = remember(suggestionPool, userSubjects) {
@@ -2112,7 +2135,7 @@ fun HomeTimerTab(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        item {
+                        item(key = "chip_add_subject") {
                             AssistChip(
                                 onClick = {
                                     FocusSoundManager.triggerHaptic(context, false)
@@ -2134,7 +2157,7 @@ fun HomeTimerTab(
                             )
                         }
 
-                        item {
+                        item(key = "chip_all") {
                             val isSelected = selectedSubjectName.equals("All", ignoreCase = true)
                             FilterChip(
                                 selected = isSelected,
@@ -2843,7 +2866,7 @@ fun HomeTimerTab(
                 availableSubjects = userSubjects,
                 selectedSubject = selectedSubjectName,
                 onSubjectChange = { onSelectedSubjectChange(it) },
-                onOpenBlockTab = {},
+                onOpenBlockTab = { onOpenBlockTab() },
                 onStartFocus = { chosenMode, durationSeconds, pConfig ->
                     FocusSoundManager.playCompletionSound(context)
                     onActiveModeChange(chosenMode)
