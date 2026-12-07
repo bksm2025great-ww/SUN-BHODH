@@ -10,13 +10,9 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -49,14 +45,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp as lerpColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
@@ -65,9 +67,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -75,10 +79,12 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.roundToInt
 
 private data class MainAchievementNotice(
     val id: String,
@@ -245,6 +251,300 @@ private fun markMainAchievementCelebrated(context: Context, achievementId: Strin
     try {
         prefs.edit().putStringSet("celebrated_achievement_ids", updated).apply()
     } catch (_: Exception) {}
+}
+
+@Composable
+private fun TodayFocusAnimatedBar(
+    doneMinutes: Int,
+    goalMinutes: Int,
+    accent: Color,
+    textColor: Color,
+    trackColor: Color,
+    modifier: Modifier = Modifier,
+    justAddedMinutes: Int? = null,
+    onAnimationEnd: () -> Unit = {}
+) {
+    val goal = goalMinutes.coerceAtLeast(1)
+    val density = LocalDensity.current
+
+    val shown = remember { Animatable(doneMinutes.toFloat()) }
+    val chipProgress = remember { Animatable(0f) }
+    val ringProgress = remember { Animatable(0f) }
+    val shimmer = remember { Animatable(0f) }
+    val glow = remember { Animatable(0f) }
+    val flash = remember { Animatable(0f) }
+    val pctScale = remember { Animatable(1f) }
+
+    var chipVisible by remember { mutableStateOf(false) }
+    var ringVisible by remember { mutableStateOf(false) }
+    var shimmerOn by remember { mutableStateOf(false) }
+    var chipLabel by remember { mutableStateOf("") }
+    var targetFraction by remember { mutableStateOf(0f) }
+    var trackWidth by remember { mutableStateOf(0) }
+
+    LaunchedEffect(justAddedMinutes) {
+        val added = justAddedMinutes
+        if (added == null || added <= 0) {
+            shown.snapTo(doneMinutes.toFloat())
+            return@LaunchedEffect
+        }
+
+        val from = (doneMinutes - added).coerceAtLeast(0)
+        val to = doneMinutes.toFloat()
+        shown.snapTo(from.toFloat())
+        while (trackWidth == 0) delay(16)
+
+        targetFraction = (to / goal).coerceIn(0f, 1f)
+        chipLabel = "+${added}m"
+
+        chipProgress.snapTo(0f)
+        chipVisible = true
+        chipProgress.animateTo(
+            1f,
+            tween(900, easing = CubicBezierEasing(0.5f, 0f, 0.8f, 0.4f))
+        )
+        chipVisible = false
+
+        ringProgress.snapTo(0f)
+        ringVisible = true
+        launch {
+            ringProgress.animateTo(1f, tween(500))
+            ringVisible = false
+        }
+        delay(180)
+
+        coroutineScope {
+            launch {
+                shown.animateTo(
+                    to,
+                    tween(1000, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+                )
+            }
+            launch {
+                shimmerOn = true
+                shimmer.snapTo(0f)
+                shimmer.animateTo(1f, tween(1000, easing = FastOutSlowInEasing))
+                shimmerOn = false
+            }
+            launch {
+                glow.snapTo(0f)
+                glow.animateTo(1f, tween(600))
+                glow.animateTo(0f, tween(600))
+            }
+            launch {
+                flash.snapTo(0f)
+                flash.animateTo(1f, tween(500))
+                flash.animateTo(0f, tween(500))
+            }
+            launch {
+                delay(900)
+                pctScale.animateTo(1.4f, tween(200))
+                pctScale.animateTo(1f, tween(250))
+            }
+        }
+        onAnimationEnd()
+    }
+
+    LaunchedEffect(doneMinutes, justAddedMinutes) {
+        if (justAddedMinutes == null || justAddedMinutes <= 0) {
+            shown.snapTo(doneMinutes.toFloat())
+        }
+    }
+
+    val currentMins = shown.value.roundToInt()
+    val fraction = (shown.value / goal).coerceIn(0f, 1f)
+    val percent = ((shown.value / goal) * 100f).roundToInt().coerceIn(0, 100)
+
+    val goalFormatted = if (goal >= 60) {
+        val h = goal / 60
+        val m = goal % 60
+        if (m == 0) "${h}h" else "${h}h ${m}m"
+    } else {
+        "${goal}m"
+    }
+
+    val studiedFormatted = if (currentMins >= 60) {
+        val h = currentMins / 60
+        val m = currentMins % 60
+        if (m == 0) "${h}h" else "${h}h ${m}m"
+    } else {
+        "${currentMins}m"
+    }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Today's Focus: $studiedFormatted / $goalFormatted",
+                color = textColor,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = "$percent%",
+                color = accent,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.graphicsLayer {
+                    scaleX = pctScale.value
+                    scaleY = pctScale.value
+                    transformOrigin = TransformOrigin.Center
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(5.dp))
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(10.dp)
+                .onSizeChanged { trackWidth = it.width }
+        ) {
+            val barHeightPx = with(density) { 6.dp.toPx() }
+            val topOffsetPx = (with(density) { 10.dp.toPx() } - barHeightPx) / 2f
+
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val radiusPx = barHeightPx / 2f
+                val trackRect = RoundRect(
+                    left = 0f,
+                    top = topOffsetPx,
+                    right = size.width,
+                    bottom = topOffsetPx + barHeightPx,
+                    cornerRadius = CornerRadius(radiusPx, radiusPx)
+                )
+                drawRoundRect(
+                    color = trackColor,
+                    topLeft = Offset(0f, topOffsetPx),
+                    size = Size(size.width, barHeightPx),
+                    cornerRadius = CornerRadius(radiusPx, radiusPx)
+                )
+
+                val fillRight = (size.width * fraction).coerceIn(0f, size.width)
+                if (fillRight > 0f) {
+                    val fillPath = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                left = 0f,
+                                top = topOffsetPx,
+                                right = fillRight,
+                                bottom = topOffsetPx + barHeightPx,
+                                cornerRadius = CornerRadius(radiusPx, radiusPx)
+                            )
+                        )
+                    }
+                    clipPath(fillPath) {
+                        val baseFill = lerpColor(accent, Color.White, flash.value * 0.45f)
+                        drawRect(
+                            color = baseFill,
+                            topLeft = Offset(0f, topOffsetPx),
+                            size = Size(fillRight, barHeightPx)
+                        )
+
+                        if (glow.value > 0f) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        accent.copy(alpha = 0.55f * glow.value)
+                                    ),
+                                    startX = (fillRight - size.width * 0.25f).coerceAtLeast(0f),
+                                    endX = fillRight
+                                ),
+                                topLeft = Offset(0f, topOffsetPx),
+                                size = Size(fillRight, barHeightPx)
+                            )
+                        }
+
+                        if (shimmerOn) {
+                            val bandW = size.width * 0.35f
+                            val centerX = lerp(-bandW, fillRight + bandW, shimmer.value)
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        Color.White.copy(alpha = 0.55f),
+                                        Color.Transparent
+                                    ),
+                                    startX = centerX - bandW / 2f,
+                                    endX = centerX + bandW / 2f
+                                ),
+                                topLeft = Offset(0f, topOffsetPx),
+                                size = Size(fillRight, barHeightPx)
+                            )
+                        }
+                    }
+                }
+
+                if (ringVisible) {
+                    val ringCenter = Offset(
+                        x = (size.width * targetFraction).coerceIn(0f, size.width),
+                        y = topOffsetPx + barHeightPx / 2f
+                    )
+                    val maxRadius = with(density) { 14.dp.toPx() }
+                    val r = lerp(2f, maxRadius, ringProgress.value)
+                    drawCircle(
+                        color = accent.copy(alpha = (1f - ringProgress.value).coerceIn(0f, 1f)),
+                        radius = r,
+                        center = ringCenter,
+                        style = Stroke(width = with(density) { 2.dp.toPx() })
+                    )
+                }
+
+                // keep trackRect referenced cleanly
+                if (false) {
+                    drawRoundRect(
+                        color = trackRect.topLeft.let { Color.Transparent },
+                        topLeft = trackRect.topLeft,
+                        size = Size.Zero
+                    )
+                }
+            }
+
+            if (chipVisible && trackWidth > 0) {
+                val p = chipProgress.value
+                val startX = trackWidth * 0.5f
+                val endX = trackWidth * targetFraction
+                val startY = with(density) { (-28).dp.toPx() }
+                val endY = with(density) { (-6).dp.toPx() }
+
+                val x = lerp(startX, endX, p)
+                val y = lerp(startY, endY, p)
+                val scale = lerp(1f, 0.72f, p)
+                val alpha = if (p < 0.7f) 1f else (1f - ((p - 0.7f) / 0.3f)).coerceIn(0f, 1f)
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .zIndex(2f)
+                        .offset {
+                            IntOffset(
+                                x = (x - with(density) { 18.dp.toPx() }).roundToInt(),
+                                y = y.roundToInt()
+                            )
+                        }
+                        .requiredSize(width = 36.dp, height = 20.dp)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            this.alpha = alpha
+                        }
+                        .background(accent, RoundedCornerShape(50))
+                ) {
+                    Text(
+                        text = chipLabel,
+                        color = Color.Black,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Black,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -1668,8 +1968,8 @@ private fun AmonBlockPreviewFlow(
     var currentStep by remember { mutableIntStateOf(0) }
 
     val stepLabel = when (currentStep) {
-        0 -> "1. Usage Permission"
-        1 -> "2. Display Over Apps"
+        0 -> "1. How We Use It"
+        1 -> "2. What You Get"
         else -> "3. During Focus"
     }
 
@@ -1695,7 +1995,7 @@ private fun AmonBlockPreviewFlow(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Allow Usage & Display over other apps\nto block distractions during focus",
+                text = "Used only during focus sessions to block\ndistracting apps while keeping your data private",
                 color = textMuted,
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
@@ -1812,8 +2112,8 @@ private fun BlockPreviewStepOne(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Usage Access", color = textMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Text("PERMISSIONS", color = textMuted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Text("How We Use It", color = textMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Text("ONLY DURING FOCUS", color = goldColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1833,15 +2133,16 @@ private fun BlockPreviewStepOne(
                         .padding(end = 8.dp)
                 ) {
                     Text(
-                        text = "Amon Usage Access",
+                        text = "Focus App Guard",
                         color = textMain,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Detects active apps during focus sessions",
+                        text = "Detects only selected distracting apps during active sessions and pauses during breaks",
                         color = textMuted,
-                        fontSize = 10.sp
+                        fontSize = 10.sp,
+                        lineHeight = 14.sp
                     )
                 }
                 Box(
@@ -1872,33 +2173,32 @@ private fun BlockPreviewStepTwo(
     textMuted: Color,
     isDark: Boolean
 ) {
-    val itemsList = listOf(
-        Triple("Social", Color(0xFFE1306C), true),
-        Triple("Video", Color(0xFFFF0000), true),
-        Triple("Games", Color(0xFF3B82F6), false)
+    val benefitsList = listOf(
+        Triple("Distraction-Free Study", Color(0xFF10B981), true),
+        Triple("Full App Control", goldColor, true),
+        Triple("Private Data & Payments", Color(0xFF3B82F6), true)
     )
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
-        Text("Select Apps", color = textMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        itemsList.forEach { (label, color, checked) ->
+        Text("What You Get", color = textMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        benefitsList.forEach { (label, color, checked) ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(
-                        if (checked) {
-                            if (isDark) Color(0xFF26231C) else goldColor.copy(alpha = 0.14f)
-                        } else {
-                            if (isDark) Color(0xFF22222A) else Color(0xFFF1F5F9)
-                        }
+                        if (isDark) Color(0xFF26231C) else goldColor.copy(alpha = 0.14f)
                     )
                     .padding(horizontal = 10.dp, vertical = 9.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Box(
                         modifier = Modifier
                             .size(12.dp)
@@ -1906,7 +2206,7 @@ private fun BlockPreviewStepTwo(
                             .background(color)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(label, color = textMain, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text(label, color = textMain, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                 }
                 Box(
                     modifier = Modifier
@@ -1915,13 +2215,13 @@ private fun BlockPreviewStepTwo(
                         .clip(CircleShape)
                         .background(if (checked) goldColor else Color(0xFF3A3A46))
                         .padding(2.dp),
-                    contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
+                    contentAlignment = Alignment.CenterEnd
                 ) {
                     Box(
                         modifier = Modifier
                             .size(14.dp)
                             .clip(CircleShape)
-                            .background(if (checked) Color.Black else Color(0xFFA1A1AA))
+                            .background(Color.Black)
                     )
                 }
             }
@@ -2232,6 +2532,7 @@ fun HomeTimerTab(
 
     var streakDays by remember { mutableIntStateOf(0) }
     var todayStudiedMinutes by remember { mutableIntStateOf(0) }
+    var justAddedFocusMinutes by remember { mutableStateOf<Int?>(null) }
 
     var dailyGoalMinutes by remember {
         val savedHours = try {
@@ -2258,7 +2559,13 @@ fun HomeTimerTab(
 
         if (!isFocusActive) {
             streakDays = calculateStreakDays(allSessionsForSubjects)
-            todayStudiedMinutes = calculateTodayMinutesFromSessions(allSessionsForSubjects)
+            val newTodayMins = calculateTodayMinutesFromSessions(allSessionsForSubjects)
+            if (newTodayMins > todayStudiedMinutes && todayStudiedMinutes > 0) {
+                justAddedFocusMinutes = newTodayMins - todayStudiedMinutes
+            } else if (TimerService.showCompletionDialogTrigger.value && TimerService.lastCompletedMinutes.intValue > 0) {
+                justAddedFocusMinutes = TimerService.lastCompletedMinutes.intValue
+            }
+            todayStudiedMinutes = newTodayMins
         }
     }
 
@@ -2513,112 +2820,18 @@ fun HomeTimerTab(
                 }
 
                 if (!isSessionActive) {
-                    val safeGoal = if (dailyGoalMinutes > 0) dailyGoalMinutes else 30
-                    val goalFraction = (todayStudiedMinutes.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f)
-                    val goalPercent = ((todayStudiedMinutes.toFloat() / safeGoal.toFloat()) * 100).toInt().coerceAtMost(100)
-                    val isGoalCompleted = todayStudiedMinutes >= safeGoal
-
-                    val animatedFraction by animateFloatAsState(
-                        targetValue = goalFraction,
-                        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-                        label = "goal_progress_fill"
-                    )
-
-                    val infiniteTransition = rememberInfiniteTransition(label = "goal_bar_anim")
-                    val shimmerOffset by infiniteTransition.animateFloat(
-                        initialValue = -0.35f,
-                        targetValue = 1.35f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 2200, easing = LinearEasing),
-                            repeatMode = RepeatMode.Restart
-                        ),
-                        label = "goal_shimmer"
-                    )
-                    val goalPulseAlpha by infiniteTransition.animateFloat(
-                        initialValue = 0.75f,
-                        targetValue = 1f,
-                        animationSpec = infiniteRepeatable(
-                            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-                            repeatMode = RepeatMode.Reverse
-                        ),
-                        label = "goal_complete_pulse"
-                    )
-
-                    val goalTextFormatted = if (safeGoal >= 60) {
-                        val h = safeGoal / 60
-                        val m = safeGoal % 60
-                        if (m == 0) "${h}h" else "${h}h ${m}m"
-                    } else {
-                        "${safeGoal}m"
-                    }
-
-                    val studiedTextFormatted = if (todayStudiedMinutes >= 60) {
-                        val h = todayStudiedMinutes / 60
-                        val m = todayStudiedMinutes % 60
-                        if (m == 0) "${h}h" else "${h}h ${m}m"
-                    } else {
-                        "${todayStudiedMinutes}m"
-                    }
-
-                    Column(
+                    TodayFocusAnimatedBar(
+                        doneMinutes = todayStudiedMinutes,
+                        goalMinutes = dailyGoalMinutes,
+                        accent = goldColor,
+                        textColor = textMuted,
+                        trackColor = if (isDark) Color(0x22FFFFFF) else Color(0xFFE2E8F0),
+                        justAddedMinutes = justAddedFocusMinutes,
+                        onAnimationEnd = { justAddedFocusMinutes = null },
                         modifier = Modifier
                             .fillMaxWidth(0.92f)
                             .padding(bottom = 10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Today's Focus: $studiedTextFormatted / $goalTextFormatted",
-                                color = textMuted,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "$goalPercent%",
-                                color = goldColor.copy(alpha = if (isGoalCompleted) goalPulseAlpha else 1f),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(if (isDark) Color(0x22FFFFFF) else Color(0xFFE2E8F0))
-                        ) {
-                            if (animatedFraction > 0f) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(animatedFraction)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(50))
-                                        .background(goldColor.copy(alpha = if (isGoalCompleted) goalPulseAlpha else 1f))
-                                ) {
-                                    Canvas(modifier = Modifier.fillMaxSize()) {
-                                        val highlightWidth = size.width * 0.35f
-                                        val startX = size.width * shimmerOffset
-                                        drawRect(
-                                            brush = Brush.horizontalGradient(
-                                                colors = listOf(
-                                                    Color.Transparent,
-                                                    Color.White.copy(alpha = 0.35f),
-                                                    Color.Transparent
-                                                ),
-                                                startX = startX,
-                                                endX = startX + highlightWidth
-                                            ),
-                                            size = size
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    )
 
                     Box(
                         contentAlignment = Alignment.Center,
