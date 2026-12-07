@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
 import androidx.core.graphics.drawable.toBitmap
@@ -82,6 +84,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 import kotlin.math.roundToInt
@@ -404,18 +407,14 @@ private fun TodayFocusAnimatedBar(
                 .height(10.dp)
                 .onSizeChanged { trackWidth = it.width }
         ) {
-            val barHeightPx = with(density) { 6.dp.toPx() }
-            val topOffsetPx = (with(density) { 10.dp.toPx() } - barHeightPx) / 2f
+            val barHeightPx = density.run { 6.dp.toPx() }
+            val boxHeightPx = density.run { 10.dp.toPx() }
+            val topOffsetPx = (boxHeightPx - barHeightPx) / 2f
+            val maxRingRadiusPx = density.run { 14.dp.toPx() }
+            val ringStrokePx = density.run { 2.dp.toPx() }
 
             Canvas(modifier = Modifier.matchParentSize()) {
                 val radiusPx = barHeightPx / 2f
-                val trackRect = RoundRect(
-                    left = 0f,
-                    top = topOffsetPx,
-                    right = size.width,
-                    bottom = topOffsetPx + barHeightPx,
-                    cornerRadius = CornerRadius(radiusPx, radiusPx)
-                )
                 drawRoundRect(
                     color = trackColor,
                     topLeft = Offset(0f, topOffsetPx),
@@ -484,22 +483,12 @@ private fun TodayFocusAnimatedBar(
                         x = (size.width * targetFraction).coerceIn(0f, size.width),
                         y = topOffsetPx + barHeightPx / 2f
                     )
-                    val maxRadius = with(density) { 14.dp.toPx() }
-                    val r = lerp(2f, maxRadius, ringProgress.value)
+                    val r = lerp(2f, maxRingRadiusPx, ringProgress.value)
                     drawCircle(
                         color = accent.copy(alpha = (1f - ringProgress.value).coerceIn(0f, 1f)),
                         radius = r,
                         center = ringCenter,
-                        style = Stroke(width = with(density) { 2.dp.toPx() })
-                    )
-                }
-
-                // keep trackRect referenced cleanly
-                if (false) {
-                    drawRoundRect(
-                        color = trackRect.topLeft.let { Color.Transparent },
-                        topLeft = trackRect.topLeft,
-                        size = Size.Zero
+                        style = Stroke(width = ringStrokePx)
                     )
                 }
             }
@@ -508,8 +497,9 @@ private fun TodayFocusAnimatedBar(
                 val p = chipProgress.value
                 val startX = trackWidth * 0.5f
                 val endX = trackWidth * targetFraction
-                val startY = with(density) { (-28).dp.toPx() }
-                val endY = with(density) { (-6).dp.toPx() }
+                val startY = density.run { (-28).dp.toPx() }
+                val endY = density.run { (-6).dp.toPx() }
+                val chipHalfWidthPx = density.run { 18.dp.toPx() }
 
                 val x = lerp(startX, endX, p)
                 val y = lerp(startY, endY, p)
@@ -522,7 +512,7 @@ private fun TodayFocusAnimatedBar(
                         .zIndex(2f)
                         .offset {
                             IntOffset(
-                                x = (x - with(density) { 18.dp.toPx() }).roundToInt(),
+                                x = (x - chipHalfWidthPx).roundToInt(),
                                 y = y.roundToInt()
                             )
                         }
