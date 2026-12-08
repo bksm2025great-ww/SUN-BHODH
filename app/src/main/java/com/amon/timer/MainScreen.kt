@@ -1270,12 +1270,31 @@ fun MainScreen() {
         }
     }
 
-    // 1. पहले Session Complete Popup
+    // 1. पहले Session Complete Popup (नीचे Today's Focus गेनिंग एनिमेशन के साथ)
     if (showCompletionDialog) {
         LaunchedEffect(Unit) {
             delay(15000L)
             TimerService.showCompletionDialogTrigger.value = false
         }
+
+        val sessionsNow = remember {
+            try { FocusSessionManager.getAllSessions(context) } catch (_: Exception) { emptyList() }
+        }
+        val dialogGoalMins = remember {
+            try {
+                val savedHours = context.getSharedPreferences("amon_stats_goals", Context.MODE_PRIVATE)
+                    .getFloat("daily_goal_hours", 0f)
+                if (savedHours > 0f) (savedHours * 60).toInt() else 30
+            } catch (_: Exception) {
+                30
+            }
+        }
+        val dialogDoneMins = remember(sessionsNow) {
+            calculateTodayMinutesFromSessions(sessionsNow)
+        }
+        val mins = TimerService.lastCompletedMinutes.intValue
+        val mode = TimerService.lastCompletedMode.value
+        val rounds = TimerService.lastCompletedRounds.intValue
 
         Dialog(onDismissRequest = { TimerService.showCompletionDialogTrigger.value = false }) {
             Box(
@@ -1288,7 +1307,7 @@ fun MainScreen() {
             ) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         IconButton(
@@ -1317,10 +1336,6 @@ fun MainScreen() {
                         color = goldColor
                     )
 
-                    val mins = TimerService.lastCompletedMinutes.intValue
-                    val mode = TimerService.lastCompletedMode.value
-                    val rounds = TimerService.lastCompletedRounds.intValue
-
                     val detailMsg = when (mode) {
                         "POMODORO" -> "You completed $rounds rounds of Pomodoro!\nTotal: $mins minutes focused."
                         "STOPWATCH" -> "You focused for $mins minutes with Stopwatch!"
@@ -1335,6 +1350,26 @@ fun MainScreen() {
                         textAlign = TextAlign.Center,
                         lineHeight = 20.sp
                     )
+
+                    if (mins > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (isDark) Color(0x18FFFFFF) else Color(0xFFF8FAFC))
+                                .border(1.dp, glassBorder.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            TodayFocusAnimatedBar(
+                                doneMinutes = dialogDoneMins,
+                                goalMinutes = dialogGoalMins,
+                                accent = goldColor,
+                                textColor = textMuted,
+                                trackColor = if (isDark) Color(0x26FFFFFF) else Color(0xFFE2E8F0),
+                                justAddedMinutes = mins
+                            )
+                        }
+                    }
 
                     Button(
                         onClick = { TimerService.showCompletionDialogTrigger.value = false },
@@ -2522,7 +2557,6 @@ fun HomeTimerTab(
 
     var streakDays by remember { mutableIntStateOf(0) }
     var todayStudiedMinutes by remember { mutableIntStateOf(0) }
-    var justAddedFocusMinutes by remember { mutableStateOf<Int?>(null) }
 
     var dailyGoalMinutes by remember {
         val savedHours = try {
@@ -2549,13 +2583,7 @@ fun HomeTimerTab(
 
         if (!isFocusActive) {
             streakDays = calculateStreakDays(allSessionsForSubjects)
-            val newTodayMins = calculateTodayMinutesFromSessions(allSessionsForSubjects)
-            if (newTodayMins > todayStudiedMinutes && todayStudiedMinutes > 0) {
-                justAddedFocusMinutes = newTodayMins - todayStudiedMinutes
-            } else if (TimerService.showCompletionDialogTrigger.value && TimerService.lastCompletedMinutes.intValue > 0) {
-                justAddedFocusMinutes = TimerService.lastCompletedMinutes.intValue
-            }
-            todayStudiedMinutes = newTodayMins
+            todayStudiedMinutes = calculateTodayMinutesFromSessions(allSessionsForSubjects)
         }
     }
 
@@ -2816,8 +2844,7 @@ fun HomeTimerTab(
                         accent = goldColor,
                         textColor = textMuted,
                         trackColor = if (isDark) Color(0x22FFFFFF) else Color(0xFFE2E8F0),
-                        justAddedMinutes = justAddedFocusMinutes,
-                        onAnimationEnd = { justAddedFocusMinutes = null },
+                        justAddedMinutes = null,
                         modifier = Modifier
                             .fillMaxWidth(0.92f)
                             .padding(bottom = 10.dp)
