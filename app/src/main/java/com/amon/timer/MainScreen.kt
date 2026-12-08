@@ -13,6 +13,13 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -42,6 +49,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -56,6 +65,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.layout.onSizeChanged
@@ -68,7 +79,9 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
@@ -87,7 +100,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.random.Random
 
 private data class MainAchievementNotice(
     val id: String,
@@ -254,6 +270,522 @@ private fun markMainAchievementCelebrated(context: Context, achievementId: Strin
     try {
         prefs.edit().putStringSet("celebrated_achievement_ids", updated).apply()
     } catch (_: Exception) {}
+}
+
+private data class StreakColors(
+    val sunCore: Color,
+    val sunRay: Color,
+    val number: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val cardBg: Color,
+    val cardBorder: Color,
+    val circleBg: Color,
+    val circleBorder: Color,
+    val dotDoneBg: Color,
+    val dotDoneBorder: Color,
+    val dotDoneCheck: Color,
+    val emptyBg: Color,
+    val emptyBorder: Color,
+    val emptyDot: Color
+)
+
+private fun buildStreakColors(isDark: Boolean, accent: Color): StreakColors =
+    if (isDark) {
+        StreakColors(
+            sunCore = accent,
+            sunRay = Color(0xFFFBBF24),
+            number = accent,
+            textPrimary = Color(0xFFFFFFFF),
+            textSecondary = Color(0xFFA0A0AA),
+            cardBg = Color(0xFF1B1B1F),
+            cardBorder = Color(0xFF2F2F35),
+            circleBg = accent.copy(alpha = 0.12f),
+            circleBorder = accent.copy(alpha = 0.5f),
+            dotDoneBg = accent.copy(alpha = 0.18f),
+            dotDoneBorder = accent,
+            dotDoneCheck = accent,
+            emptyBg = Color(0xFF26262B),
+            emptyBorder = Color(0xFF3A3A40),
+            emptyDot = Color(0xFF8A8A93)
+        )
+    } else {
+        StreakColors(
+            sunCore = accent,
+            sunRay = Color(0xFFF59E0B),
+            number = accent,
+            textPrimary = Color(0xFF1A1A22),
+            textSecondary = Color(0xFF64748B),
+            cardBg = Color(0xFFFFFFFF),
+            cardBorder = Color(0xFFCBD5E1),
+            circleBg = accent.copy(alpha = 0.14f),
+            circleBorder = accent,
+            dotDoneBg = accent.copy(alpha = 0.18f),
+            dotDoneBorder = accent,
+            dotDoneCheck = accent,
+            emptyBg = Color(0xFFF1F5F9),
+            emptyBorder = Color(0xFFCBD5E1),
+            emptyDot = Color(0xFF94A3B8)
+        )
+    }
+
+private data class StreakDayItem(val label: String, val done: Boolean)
+
+@Composable
+private fun SunIcon(
+    iconSize: Dp,
+    colors: StreakColors,
+    modifier: Modifier = Modifier,
+    celebrateKey: Int = 0
+) {
+    val infinite = rememberInfiniteTransition(label = "sun")
+    val rotation by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(14000, easing = LinearEasing)),
+        label = "rotation"
+    )
+    val pulse by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.14f,
+        animationSpec = infiniteRepeatable(
+            tween(1000, easing = FastOutSlowInEasing),
+            RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+    val pop = remember { Animatable(1f) }
+    val boost = remember { Animatable(0f) }
+
+    LaunchedEffect(celebrateKey) {
+        if (celebrateKey == 0) return@LaunchedEffect
+        launch {
+            pop.animateTo(1.5f, tween(250))
+            pop.animateTo(1f, tween(250))
+        }
+        launch {
+            boost.snapTo(0f)
+            boost.animateTo(360f, tween(800, easing = FastOutSlowInEasing))
+        }
+    }
+
+    Canvas(modifier.size(iconSize)) {
+        val u = this.size.minDimension / 24f
+        val c = center
+        scale(pop.value, c) {
+            rotate(rotation + boost.value, c) {
+                for (i in 0 until 8) {
+                    val a = Math.toRadians(i * 45.0)
+                    val d = Offset(cos(a).toFloat(), sin(a).toFloat())
+                    drawLine(
+                        color = colors.sunRay,
+                        start = c + d * (8f * u),
+                        end = c + d * (10.5f * u),
+                        strokeWidth = 2f * u,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            drawCircle(colors.sunCore, radius = 5f * u * pulse, center = c)
+        }
+    }
+}
+
+@Composable
+private fun SparkBurst(
+    trigger: Int,
+    color1: Color,
+    color2: Color,
+    distance: Dp,
+    modifier: Modifier = Modifier
+) {
+    val progress = remember { Animatable(1f) }
+    val seeds = remember(trigger) { List(14) { Random.nextFloat() } }
+
+    LaunchedEffect(trigger) {
+        if (trigger == 0) return@LaunchedEffect
+        progress.snapTo(0f)
+        progress.animateTo(1f, tween(800, easing = LinearOutSlowInEasing))
+    }
+
+    Canvas(modifier) {
+        val p = progress.value
+        if (p >= 1f) return@Canvas
+        val distPx = distance.toPx()
+        seeds.forEachIndexed { i, s ->
+            val angle = (2 * PI * i / seeds.size + s * 0.4).toFloat()
+            val r = distPx * (0.6f + s * 0.6f) * p
+            val pos = center + Offset(cos(angle) * r, sin(angle) * r)
+            val radPx = (1.5f + s * 1.5f).dp.toPx() * (1f - 0.6f * p)
+            drawCircle(
+                color = if (i % 2 == 0) color1 else color2,
+                radius = radPx,
+                center = pos,
+                alpha = 1f - p
+            )
+        }
+    }
+}
+
+@Composable
+private fun OdometerNumber(
+    value: Int,
+    color: Color,
+    fontSize: TextUnit,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight = FontWeight.Bold
+) {
+    val digits = value.coerceAtLeast(0).toString()
+    val initialCount = remember { digits.length }
+
+    Row(modifier.animateContentSize(animationSpec = tween(400))) {
+        digits.forEachIndexed { index, ch ->
+            val place = digits.length - 1 - index
+            key(place) {
+                val visibleState = remember {
+                    MutableTransitionState(place < initialCount).apply { targetState = true }
+                }
+                AnimatedVisibility(
+                    visibleState = visibleState,
+                    enter = fadeIn(tween(400, delayMillis = 200)) +
+                        expandHorizontally(tween(400, delayMillis = 200)) +
+                        scaleIn(tween(400, delayMillis = 200), initialScale = 0.4f),
+                    exit = ExitTransition.None
+                ) {
+                    DigitRoll(ch, color, fontSize, fontWeight, place * 70)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DigitRoll(
+    ch: Char,
+    color: Color,
+    fontSize: TextUnit,
+    fontWeight: FontWeight,
+    delayMs: Int
+) {
+    AnimatedContent(
+        targetState = ch,
+        modifier = Modifier.clipToBounds(),
+        transitionSpec = {
+            (slideInVertically(tween(500, delayMillis = delayMs)) { it } +
+                fadeIn(tween(500, delayMillis = delayMs))) togetherWith
+                (slideOutVertically(tween(500, delayMillis = delayMs)) { -it } +
+                    fadeOut(tween(500, delayMillis = delayMs)))
+        },
+        label = "digit"
+    ) { c ->
+        Text(text = c.toString(), color = color, fontSize = fontSize, fontWeight = fontWeight)
+    }
+}
+
+@Composable
+private fun StreakPill(
+    streak: Int,
+    colors: StreakColors,
+    modifier: Modifier = Modifier,
+    celebrateKey: Int = 0,
+    onClick: () -> Unit
+) {
+    val glow = remember { Animatable(0f) }
+    val shape = RoundedCornerShape(24.dp)
+
+    LaunchedEffect(celebrateKey) {
+        if (celebrateKey == 0) return@LaunchedEffect
+        glow.snapTo(0f)
+        glow.animateTo(1f, tween(450))
+        glow.animateTo(0f, tween(550))
+    }
+
+    Row(
+        modifier = modifier
+            .drawBehind {
+                if (glow.value > 0f) {
+                    for (i in 1..3) {
+                        val e = i * 4.dp.toPx()
+                        drawRoundRect(
+                            color = colors.sunCore.copy(alpha = 0.18f * glow.value / i),
+                            topLeft = Offset(-e, -e),
+                            size = Size(size.width + 2 * e, size.height + 2 * e),
+                            cornerRadius = CornerRadius(size.height / 2f + e)
+                        )
+                    }
+                }
+            }
+            .animateContentSize()
+            .clip(shape)
+            .background(colors.cardBg, shape)
+            .border(1.dp, colors.cardBorder, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        SunIcon(iconSize = 22.dp, colors = colors, celebrateKey = celebrateKey)
+        Spacer(Modifier.width(6.dp))
+        OdometerNumber(value = streak, color = colors.number, fontSize = 15.sp)
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = "D",
+            color = colors.number,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun StreakSheetContent(
+    streak: Int,
+    days: List<StreakDayItem>,
+    todayMinutes: Int,
+    totalMinutes: Int,
+    colors: StreakColors,
+    accent: Color,
+    onKeepGoing: () -> Unit,
+    modifier: Modifier = Modifier,
+    dailyGoalMinutes: Int = 30,
+    justExtended: Boolean = false,
+    addedMinutes: Int = 0
+) {
+    val minutesBefore = (todayMinutes - addedMinutes).coerceAtLeast(0)
+    val totalBefore = (totalMinutes - addedMinutes).coerceAtLeast(0)
+    val remaining =
+        (dailyGoalMinutes - if (justExtended) minutesBefore else todayMinutes).coerceAtLeast(0)
+
+    var shownStreak by remember { mutableStateOf(if (justExtended) (streak - 1).coerceAtLeast(0) else streak) }
+    val shownToday = remember { Animatable((if (justExtended) minutesBefore else todayMinutes).toFloat()) }
+    val shownTotal = remember { Animatable((if (justExtended) totalBefore else totalMinutes).toFloat()) }
+    var saved by remember { mutableStateOf(!justExtended && todayMinutes >= dailyGoalMinutes) }
+    var todayDone by remember { mutableStateOf(!justExtended && days.lastOrNull()?.done == true) }
+    var sunKey by remember { mutableStateOf(0) }
+    var dotKey by remember { mutableStateOf(0) }
+
+    LaunchedEffect(justExtended) {
+        if (!justExtended) return@LaunchedEffect
+        delay(500)
+        sunKey++
+        launch { shownToday.animateTo(todayMinutes.toFloat(), tween(900, easing = FastOutSlowInEasing)) }
+        launch { shownTotal.animateTo(totalMinutes.toFloat(), tween(900, easing = FastOutSlowInEasing)) }
+        delay(300)
+        saved = true
+        delay(200)
+        shownStreak = streak
+        delay(500)
+        todayDone = true
+        dotKey++
+    }
+
+    val cardShape = RoundedCornerShape(18.dp)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(Modifier.size(108.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .clip(CircleShape)
+                    .background(colors.circleBg)
+                    .border(2.dp, colors.circleBorder, CircleShape)
+            )
+            SunIcon(iconSize = 64.dp, colors = colors, celebrateKey = sunKey)
+            SparkBurst(
+                trigger = sunKey,
+                color1 = colors.sunCore,
+                color2 = colors.sunRay,
+                distance = 70.dp,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OdometerNumber(value = shownStreak, color = colors.number, fontSize = 30.sp)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = if (shownStreak == 1) "Day Streak" else "Days Streak",
+                color = colors.number,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        Crossfade(targetState = saved, animationSpec = tween(300), label = "sub") { isSaved ->
+            Text(
+                text = if (isSaved) "Streak saved! See you tomorrow."
+                else "Focus $remaining more mins today to extend your streak!",
+                color = colors.textSecondary,
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(cardShape)
+                .background(colors.cardBg)
+                .border(1.5.dp, colors.cardBorder, cardShape)
+                .padding(14.dp)
+        ) {
+            Text(
+                text = "LAST 7 DAYS (${dailyGoalMinutes}m+ / day)",
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                days.forEachIndexed { i, d ->
+                    val isToday = i == days.lastIndex
+                    DayDot(
+                        label = d.label,
+                        done = if (isToday) todayDone else d.done,
+                        colors = colors,
+                        burstKey = if (isToday) dotKey else 0
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            StatCard(
+                label = "Today's Focus",
+                value = formatStreakMinutes(shownToday.value.roundToInt()),
+                valueColor = accent,
+                colors = colors,
+                modifier = Modifier.weight(1f)
+            )
+            StatCard(
+                label = "Total Focused",
+                value = formatStreakMinutes(shownTotal.value.roundToInt()),
+                valueColor = colors.textPrimary,
+                colors = colors,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        Button(
+            onClick = onKeepGoing,
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            shape = RoundedCornerShape(26.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = accent,
+                contentColor = Color(0xFF131316)
+            )
+        ) {
+            Text("Keep Going!", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun RowScope.StatCard(
+    label: String,
+    value: String,
+    valueColor: Color,
+    colors: StreakColors,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .background(colors.cardBg)
+            .border(1.5.dp, colors.cardBorder, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Text(label, color = colors.textSecondary, fontSize = 12.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(value, color = valueColor, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun DayDot(label: String, done: Boolean, colors: StreakColors, burstKey: Int) {
+    val pop = remember { Animatable(1f) }
+
+    LaunchedEffect(burstKey) {
+        if (burstKey == 0) return@LaunchedEffect
+        pop.animateTo(1.4f, tween(200))
+        pop.animateTo(1f, tween(300))
+    }
+
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        scaleX = pop.value
+                        scaleY = pop.value
+                    }
+                    .clip(CircleShape)
+                    .background(if (done) colors.dotDoneBg else colors.emptyBg)
+                    .border(2.dp, if (done) colors.dotDoneBorder else colors.emptyBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (done) {
+                    CheckMark(colors.dotDoneCheck)
+                } else {
+                    Box(Modifier.size(5.dp).clip(CircleShape).background(colors.emptyDot))
+                }
+            }
+            SparkBurst(
+                trigger = burstKey,
+                color1 = colors.sunCore,
+                color2 = colors.sunRay,
+                distance = 34.dp,
+                modifier = Modifier.matchParentSize()
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            color = if (done) colors.textPrimary else colors.emptyDot,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun CheckMark(color: Color) {
+    Canvas(Modifier.size(18.dp)) {
+        val u = size.minDimension / 24f
+        val path = Path().apply {
+            moveTo(5f * u, 12.5f * u)
+            lineTo(9.5f * u, 17f * u)
+            lineTo(19f * u, 7.5f * u)
+        }
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = 3f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+private fun formatStreakMinutes(m: Int): String {
+    val h = m / 60
+    val r = m % 60
+    return if (h > 0) "${h}h ${r}m" else "${r}m"
 }
 
 @Composable
@@ -1260,11 +1792,7 @@ fun MainScreen() {
             StreakBottomSheetContent(
                 context = context,
                 isDark = isDark,
-                cardBg = cardBg,
-                textMain = textMain,
-                textMuted = textMuted,
                 goldColor = goldColor,
-                glassBorder = glassBorder,
                 onDismiss = { showStreakBottomSheet = false }
             )
         }
@@ -2556,6 +3084,7 @@ fun HomeTimerTab(
     val totalSeconds = TimerService.remainingSeconds.intValue
 
     var streakDays by remember { mutableIntStateOf(0) }
+    var streakCelebrateKey by remember { mutableIntStateOf(0) }
     var todayStudiedMinutes by remember { mutableIntStateOf(0) }
 
     var dailyGoalMinutes by remember {
@@ -2582,7 +3111,11 @@ fun HomeTimerTab(
         dailyGoalMinutes = if (updatedHours > 0f) (updatedHours * 60).toInt() else 30
 
         if (!isFocusActive) {
-            streakDays = calculateStreakDays(allSessionsForSubjects)
+            val newStreak = calculateStreakDays(allSessionsForSubjects)
+            if (newStreak > streakDays && streakDays > 0) {
+                streakCelebrateKey++
+            }
+            streakDays = newStreak
             todayStudiedMinutes = calculateTodayMinutesFromSessions(allSessionsForSubjects)
         }
     }
@@ -2686,26 +3219,12 @@ fun HomeTimerTab(
                         letterSpacing = 2.5.sp
                     )
 
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .height(32.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (isDark) Color(0xFF1E1E24) else Color(0xFFF1F5F9))
-                            .border(1.dp, glassBorder, RoundedCornerShape(50))
-                            .clickable { onNavigateToStats() }
-                            .padding(horizontal = 10.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            StreakFlame(streakDays = streakDays, isLarge = false, modifier = Modifier.size(20.dp))
-                            Text(
-                                text = "$streakDays D",
-                                color = if (streakDays > 0) Color(0xFFFB923C) else textMuted,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                    }
+                    StreakPill(
+                        streak = streakDays,
+                        colors = buildStreakColors(isDark, goldColor),
+                        celebrateKey = streakCelebrateKey,
+                        onClick = onNavigateToStats
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -3638,163 +4157,34 @@ fun HomeTimerTab(
 fun StreakBottomSheetContent(
     context: Context,
     isDark: Boolean,
-    cardBg: Color,
-    textMain: Color,
-    textMuted: Color,
     goldColor: Color,
-    glassBorder: Color,
     onDismiss: () -> Unit
 ) {
     val sessions = remember { FocusSessionManager.getAllSessions(context) }
     val streakDays = remember(sessions) { calculateStreakDays(sessions) }
     val todayMinutes = remember(sessions) { calculateTodayMinutesFromSessions(sessions) }
     val totalMinutes = remember(sessions) { sessions.sumOf { it.durationMinutes } }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 22.dp)
-            .padding(bottom = 30.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(130.dp)
-                .clip(CircleShape)
-                .background(goldColor.copy(alpha = 0.08f))
-                .border(1.5.dp, goldColor.copy(alpha = 0.35f), CircleShape)
-        ) {
-            StreakFlame(
-                streakDays = streakDays,
-                isLarge = true,
-                modifier = Modifier.size(92.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Text(
-            text = "$streakDays Days Streak",
-            color = if (streakDays > 0) Color(0xFFFB923C) else textMain,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Black
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = if (todayMinutes >= 30) "Today's 30m streak goal is complete! Keep the flame alive."
-                   else "Focus ${30 - todayMinutes} more mins today to extend your streak!",
-            color = textMuted,
-            fontSize = 12.5.sp,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(cardBg)
-                .border(1.dp, glassBorder, RoundedCornerShape(18.dp))
-                .padding(16.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "LAST 7 DAYS (30m+ / day)",
-                    color = textMuted,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp
-                )
-                val last7Days = remember(sessions) { getLast7DaysStreakStatus(sessions) }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    last7Days.forEach { (dayLabel, isCompleted) ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isCompleted) Color(0xFFFB923C).copy(alpha = 0.2f) else Color.Transparent)
-                                    .border(
-                                        1.2.dp,
-                                        if (isCompleted) Color(0xFFFB923C) else glassBorder,
-                                        CircleShape
-                                    )
-                            ) {
-                                Text(
-                                    text = if (isCompleted) "✓" else "•",
-                                    color = if (isCompleted) Color(0xFFFB923C) else textMuted,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Black
-                                )
-                            }
-                            Text(
-                                text = dayLabel,
-                                color = if (isCompleted) textMain else textMuted,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(cardBg)
-                    .border(1.dp, glassBorder, RoundedCornerShape(16.dp))
-                    .padding(14.dp)
-            ) {
-                Column {
-                    Text("Today's Focus", color = textMuted, fontSize = 11.5.sp)
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text("${todayMinutes}m", color = goldColor, fontSize = 18.sp, fontWeight = FontWeight.Black)
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(cardBg)
-                    .border(1.dp, glassBorder, RoundedCornerShape(16.dp))
-                    .padding(14.dp)
-            ) {
-                Column {
-                    Text("Total Focused", color = textMuted, fontSize = 11.5.sp)
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Text("${totalMinutes / 60}h ${totalMinutes % 60}m", color = textMain, fontSize = 18.sp, fontWeight = FontWeight.Black)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        Button(
-            onClick = onDismiss,
-            colors = ButtonDefaults.buttonColors(containerColor = goldColor),
-            shape = RoundedCornerShape(50),
-            modifier = Modifier.fillMaxWidth().height(46.dp)
-        ) {
-            Text("Keep Going!", color = Color.Black, fontWeight = FontWeight.Black, fontSize = 14.sp)
+    val last7Days = remember(sessions) {
+        getLast7DaysStreakStatus(sessions).map { (label, done) ->
+            StreakDayItem(label = label, done = done)
         }
     }
+    val justExtended = TimerService.showCompletionDialogTrigger.value && todayMinutes >= 30 && streakDays > 0
+    val addedMins = if (justExtended) TimerService.lastCompletedMinutes.intValue else 0
+
+    StreakSheetContent(
+        streak = streakDays,
+        days = last7Days,
+        todayMinutes = todayMinutes,
+        totalMinutes = totalMinutes,
+        colors = buildStreakColors(isDark, goldColor),
+        accent = goldColor,
+        onKeepGoing = onDismiss,
+        dailyGoalMinutes = 30,
+        justExtended = justExtended,
+        addedMinutes = addedMins,
+        modifier = Modifier.padding(bottom = 18.dp)
+    )
 }
 
 fun calculateTodayMinutesFromSessions(sessions: List<FocusSession>): Int {
