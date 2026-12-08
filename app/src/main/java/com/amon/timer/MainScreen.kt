@@ -100,6 +100,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -412,10 +413,13 @@ private fun SparkBurst(
         val p = progress.value
         if (p >= 1f) return@Canvas
         val distPx = distance.toPx()
+        val twoPi = (2.0 * PI).toFloat()
         seeds.forEachIndexed { i, s ->
-            val angle = (2 * PI * i / seeds.size + s * 0.4).toFloat()
+            val angle = twoPi * i / seeds.size + s * 0.4f
             val r = distPx * (0.6f + s * 0.6f) * p
-            val pos = center + Offset(cos(angle) * r, sin(angle) * r)
+            val dx = cos(angle.toDouble()).toFloat() * r
+            val dy = sin(angle.toDouble()).toFloat() * r
+            val pos = center + Offset(dx, dy)
             val radPx = (1.5f + s * 1.5f).dp.toPx() * (1f - 0.6f * p)
             drawCircle(
                 color = if (i % 2 == 0) color1 else color2,
